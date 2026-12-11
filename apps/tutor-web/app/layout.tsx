@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Geist_Mono, Plus_Jakarta_Sans } from "next/font/google";
+import { Geist_Mono, Kalam, Plus_Jakarta_Sans } from "next/font/google";
 import "katex/dist/katex.min.css";
 import { AuthGate } from "@/features/auth/AuthGate";
 import { LOGO_APPLE, LOGO_PNG, LOGO_SRC } from "@/lib/brand";
@@ -9,6 +9,13 @@ import "./globals.css";
 const jakarta = Plus_Jakarta_Sans({
   variable: "--font-jakarta",
   subsets: ["latin", "latin-ext"],
+});
+
+// The whiteboard's handwriting. It writes Hindi and Marathi as well as English.
+const hand = Kalam({
+  variable: "--font-hand",
+  weight: ["400", "700"],
+  subsets: ["latin", "latin-ext", "devanagari"],
 });
 
 const geistMono = Geist_Mono({
@@ -37,7 +44,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${jakarta.variable} ${geistMono.variable} h-full`}>
+    <html lang="en" className={`${jakarta.variable} ${hand.variable} ${geistMono.variable} h-full`}>
       <body className="min-h-full">
         <AuthGate>{children}</AuthGate>
       </body>

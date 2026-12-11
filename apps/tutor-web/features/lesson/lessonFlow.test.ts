@@ -1,6 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { emptyModuleProgress, markMissed, type ModulePlan, type ModuleProgress } from "@codeeaq/shared-types";
-import { carryOnLimit, carryOverNote, checkIn, Evidence, goalInHand, howLong, openingFor, quizReport, quizResultPrompt, revisionOpening, startingMode, welcomeBack } from "./lessonFlow";
+import {
+  carryOnLimit,
+  carryOverNote,
+  checkIn,
+  Evidence,
+  goalInHand,
+  handoverPrompt,
+  howLong,
+  openingFor,
+  quizReport,
+  quizResultPrompt,
+  revisionOpening,
+  startingMode,
+  welcomeBack,
+} from "./lessonFlow";
 
 const plan: ModulePlan = { id: "m", title: "Ohm's law", goals: ["State the law", "Calculate resistance"] };
 const fresh = emptyModuleProgress(2);
@@ -114,6 +128,17 @@ describe("a replaced connection", () => {
     const note = carryOverNote(plan, { ...halfway, explained: true }, { at: "practice" }, true);
     expect(note).toContain("You are in part 2, practising");
     expect(note).toContain("Wait for their answer to it and judge it as usual.");
+  });
+
+  it("hands the lesson to a new tutor with what the last one said, and has the question asked again", () => {
+    const note = carryOverNote(plan, { ...halfway, explained: true }, { at: "practice" }, true, { from: "Ceeq", to: "Meera", lastWords: "What is the unit of resistance?" });
+    expect(note).toContain("The student has just switched tutors: Ceeq was teaching them until now, and from now on you, Meera, are. Introduce yourself before anything else");
+    expect(note).toContain('The last thing Ceeq said to the student was: "What is the unit of resistance?"');
+    expect(note).not.toContain("Do not greet the student again");
+    expect(note).not.toContain("Wait for their answer");
+    expect(handoverPrompt({ at: "practice" }, "Meera")).toContain("ask it again in your own words");
+    expect(handoverPrompt({ at: "explain" }, "Meera")).toMatch(/^\(Before anything else, say to the student: "Hi, I'm Meera! I'll be teaching you from here\." Then carry on explaining/);
+    expect(handoverPrompt({ at: "quiz", report: null }, "Meera")).toContain("stay silent until you are told the result");
   });
 
   it("carries a revision on down its list", () => {

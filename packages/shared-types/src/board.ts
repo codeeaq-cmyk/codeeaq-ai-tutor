@@ -78,7 +78,7 @@ export type BoardBlock =
   /** Text may contain inline maths between $...$. */
   | { kind: 'text'; id: string; text: string }
   | { kind: 'math'; id: string; latex: string }
-  | { kind: 'list'; id: string; items: string[]; ordered?: boolean }
+  | { kind: 'list'; id: string; items: string[]; ordered?: boolean; title?: string }
   | { kind: 'callout'; id: string; text: string; tone: CalloutTone }
   | { kind: 'table'; id: string; headers: string[]; rows: string[][] }
   | { kind: 'number_line'; id: string; min: number; max: number; step?: number; marks?: { value: number; label?: string }[] }
@@ -109,7 +109,12 @@ export type BoardBlock =
    * belongs to it on either side. With no labels it is simply a picture and
    * its name.
    */
-  | { kind: 'labelled'; id: string; picture?: Picture; title?: string; labels: PictureLabel[] };
+  | { kind: 'labelled'; id: string; picture?: Picture; title?: string; labels: PictureLabel[] }
+  /**
+   * A question with a few short answers the student can tap instead of saying
+   * one. Which answer is right is never on the board: Ceeq judges the reply.
+   */
+  | { kind: 'choice'; id: string; text?: string; options: string[] };
 
 export type BoardBlockKind = BoardBlock['kind'];
 
@@ -256,7 +261,8 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
 
 function str(v: unknown, max = MAX_TEXT): string | undefined {
   if (typeof v !== 'string') return undefined;
-  const s = v.trim().slice(0, max);
+  // A quote the model escaped (Ohm\'s) is written as a plain quote.
+  const s = v.replace(/\\(['"])/g, '$1').trim().slice(0, max);
   return s || undefined;
 }
 
@@ -400,6 +406,10 @@ const KIND_ALIASES: Record<string, Obj> = {
   cycle: { kind: 'flow', loop: true },
   labeled: { kind: 'labelled' },
   parts: { kind: 'labelled' },
+  mcq: { kind: 'choice' },
+  options: { kind: 'choice' },
+  choices: { kind: 'choice' },
+  quiz: { kind: 'choice' },
 };
 
 /** Fills common slips: an alias kind, or content under a neighbouring field name. */
@@ -412,6 +422,8 @@ function normalise(v: Obj): Obj {
   if (out.kind === 'labelled' && out.labels === undefined) out.labels = out.items ?? out.parts;
   if (out.kind === 'notes' && out.points === undefined) out.points = out.items ?? out.notes ?? out.lines ?? (typeof out.text === 'string' ? out.text.split(/\n+/) : undefined);
   if (out.kind === 'math' && out.latex === undefined) out.latex = out.text;
+  if (out.kind === 'choice' && out.options === undefined) out.options = out.items ?? out.choices ?? out.answers;
+  if (out.kind === 'choice' && out.text === undefined) out.text = out.question;
   if ((out.kind === 'heading' || out.kind === 'text' || out.kind === 'callout') && out.text === undefined) {
     out.text = out.latex ?? (Array.isArray(out.items) ? out.items.join(' ') : undefined);
   }
@@ -438,7 +450,7 @@ function block(raw: unknown, fallbackId: string): BoardBlock | null {
     }
     case 'list': {
       const items = strings(v.items);
-      return items ? optional<BoardBlock>({ kind: 'list', id, items }, { ordered: v.ordered === true || undefined }) : null;
+      return items ? optional<BoardBlock>({ kind: 'list', id, items }, { ordered: v.ordered === true || undefined, title: str(v.title, 120) }) : null;
     }
     case 'callout': {
       const text = str(v.text);
@@ -534,6 +546,11 @@ function block(raw: unknown, fallbackId: string): BoardBlock | null {
       if (!pic && !title) return null;
       return optional<BoardBlock>({ kind: 'labelled', id, labels }, { picture: pic, title });
     }
+    case 'choice': {
+      // Each answer once, and between two and four of them: one is not a choice.
+      const options = [...new Set(strings(v.options, 6)?.map((o) => o.slice(0, 120)) ?? [])].slice(0, 4);
+      return options.length >= 2 ? optional<BoardBlock>({ kind: 'choice', id, options }, { text: str(v.text, 300) }) : null;
+    }
     default:
       return null;
   }
@@ -600,7 +617,7 @@ const colorSchema = { type: 'string', enum: [...BOARD_COLORS] };
 export const WHITEBOARD_TOOL = {
   name: 'whiteboard',
   description:
-    'Update the whiteboard next to you. Blocks stack top to bottom automatically and are drawn in front of the student, one after another, as you speak. Every explanation needs a visual block (panels, flow, labelled, diagram, graph, number_line or table), not only text. A "picture" is always ONE emoji that plainly shows the thing itself (☀️ sun, 🌱 plant, 💧 water, 🔥 flame, 🔋 battery, 💡 bulb, 🧲 magnet, 🫀 heart, 🌍 earth, 🏭 factory); leave it out when no emoji shows the thing. Keep text short. Re-using an id replaces that block, so you can build a diagram up step by step.',
+    'Update the whiteboard next to you. Blocks are laid out automatically and are drawn in front of the student, one after another, as you speak. In any text, wrap the one key term of a line in ==double equals== to mark it with a highlighter, e.g. "Current is the ==flow of charge==". Every explanation needs a visual block (panels, flow, labelled, diagram, graph, number_line or table), not only text. A "picture" is always ONE emoji that plainly shows the thing itself (☀️ sun, 🌱 plant, 💧 water, 🔥 flame, 🔋 battery, 💡 bulb, 🧲 magnet, 🫀 heart, 🌍 earth, 🏭 factory); leave it out when no emoji shows the thing. Keep text short. Re-using an id replaces that block, so you can build a diagram up step by step.',
   parametersJsonSchema: {
     type: 'object',
     properties: {
@@ -618,12 +635,17 @@ export const WHITEBOARD_TOOL = {
           properties: {
             kind: {
               type: 'string',
-              enum: ['heading', 'text', 'math', 'list', 'callout', 'table', 'number_line', 'graph', 'diagram', 'panels', 'flow', 'labelled', 'notes'],
+              enum: ['heading', 'text', 'math', 'list', 'callout', 'table', 'number_line', 'graph', 'diagram', 'panels', 'flow', 'labelled', 'notes', 'choice'],
               description:
-                'panels: kinds, cases or examples side by side. flow: a process, cause and effect, or a cycle, as steps joined by arrows. labelled: one thing in the middle with what goes in, comes out or belongs to it on either side. notes: the lines the student should copy down for the goal you are teaching.',
+                'panels: kinds, cases or examples side by side. flow: a process, cause and effect, or a cycle, as steps joined by arrows. labelled: one thing in the middle with what goes in, comes out or belongs to it on either side. notes: the lines the student should copy down for the goal you are teaching. choice: a question you are asking, with 2 to 4 short answers the student can tap instead of saying one.',
             },
             id: { type: 'string', description: 'Short unique id, e.g. "def1".' },
-            text: { type: 'string', description: 'heading, text, callout. Inline maths goes between $...$.' },
+            text: { type: 'string', description: 'heading, text, callout, and the question of a choice. Inline maths goes between $...$.' },
+            options: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'choice: 2 to 4 short possible answers, each a few words, in any order. Never say or mark which one is right.',
+            },
             latex: { type: 'string', description: 'math: a LaTeX formula, e.g. "\\frac{a}{b}" or "\\ce{2H2 + O2 -> 2H2O}".' },
             items: { type: 'array', items: { type: 'string' }, description: 'list items (inline $maths$ allowed).' },
             ordered: { type: 'boolean', description: 'list: numbered steps.' },

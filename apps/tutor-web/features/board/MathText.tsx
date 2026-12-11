@@ -1,7 +1,8 @@
-import { memo } from "react";
+import { memo, type CSSProperties, type ReactNode } from "react";
 import katex from "katex";
 import "katex/contrib/mhchem";
-import { startAt, WORD_MS } from "./reveal";
+import { startAt } from "./reveal";
+import { endOf, pieces, type Piece } from "./writing";
 
 // KaTeX with `trust: false` refuses links, raw HTML and styling commands, and
 // escapes all text, so model-written LaTeX can't inject markup.
@@ -24,44 +25,48 @@ export const MathBlock = memo(function MathBlock({ latex, at }: { latex: string;
   );
 });
 
-/** A piece of text as it is written: a word, a formula (which counts as one word) or the space between two. */
-interface Piece {
-  text: string;
-  kind: "word" | "math" | "space";
-  /** How many words come before it. */
-  nth: number;
-}
-
-function pieces(text: string): Piece[] {
-  const out: Piece[] = [];
-  let words = 0;
-  for (const part of text.split(/(\$[^$]+\$)/g)) {
-    if (part.length > 2 && part.startsWith("$") && part.endsWith("$")) out.push({ text: part.slice(1, -1), kind: "math", nth: words++ });
-    // Spaces stay as they are between the words, so lines break where they would anyway.
-    else for (const bit of part.split(/(\s+)/)) if (bit) out.push(bit.trim() ? { text: bit, kind: "word", nth: words++ } : { text: bit, kind: "space", nth: words });
-  }
-  return out;
-}
-
 /**
- * Text with inline maths between $...$. With `at`, it is written out word by
- * word from that moment; without, it is simply there.
+ * Text with inline maths between $...$ and key words marked between ==...==.
+ * With `at`, it is written out word by word from that moment, like a pen, and
+ * each mark is swiped on once its words are written; without, it is simply there.
  */
 export const MathText = memo(function MathText({ text, at }: { text: string; at?: number }) {
-  const ink = at === undefined ? undefined : "ink-word";
-  return (
-    <>
-      {pieces(text).map((piece, i) => {
-        if (piece.kind === "space") return piece.text;
-        const style = at === undefined ? undefined : startAt(at + piece.nth * WORD_MS);
-        return piece.kind === "math" ? (
-          <span key={i} className={ink} style={style} dangerouslySetInnerHTML={{ __html: renderLatex(piece.text, false) }} />
-        ) : (
-          <span key={i} className={ink} style={style}>
-            {piece.text}
-          </span>
-        );
-      })}
-    </>
-  );
+  const written = pieces(text);
+  const draw = (piece: Piece, key: number) => {
+    if (piece.kind === "space") return piece.text;
+    const className = at === undefined ? undefined : "ink-word";
+    const style = at === undefined ? undefined : ({ ...startAt(at + piece.start), "--dur": `${piece.dur}ms` } as CSSProperties);
+    return piece.kind === "math" ? (
+      // Safe: KaTeX output with trust disabled (see above).
+      <span key={key} className={className} style={style} dangerouslySetInnerHTML={{ __html: renderLatex(piece.text, false) }} />
+    ) : (
+      <span key={key} className={className} style={style}>
+        {piece.text}
+      </span>
+    );
+  };
+
+  // Runs of pieces under one mark are held together, so the highlighter goes over the spaces too.
+  const out: ReactNode[] = [];
+  for (let i = 0; i < written.length; ) {
+    const mark = written[i].mark;
+    if (mark === undefined) {
+      out.push(draw(written[i], i));
+      i++;
+      continue;
+    }
+    const run: Piece[] = [];
+    const first = i;
+    while (i < written.length && written[i].mark === mark) run.push(written[i++]);
+    out.push(
+      <mark
+        key={`m${first}`}
+        className={at === undefined ? "marker marker-still" : "marker"}
+        style={at === undefined ? undefined : startAt(at + endOf(run))}
+      >
+        {run.map((piece, j) => draw(piece, first + j))}
+      </mark>,
+    );
+  }
+  return <>{out}</>;
 });

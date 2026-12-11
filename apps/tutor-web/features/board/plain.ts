@@ -38,8 +38,9 @@ function formula(latex: string): string {
     .replace(/-/g, "−");
 }
 
-/** Text for a figure: its formulas in plain characters, the rest as it was. */
-export function plain(text: string): string {
+/** Text for a figure: its formulas in plain characters, the rest as it was, and no highlighter marks. */
+export function plain(marked: string): string {
+  const text = marked.replace(/==/g, "");
   if (!text.includes("$")) return text;
   return text
     .split(/(\$[^$]+\$)/g)

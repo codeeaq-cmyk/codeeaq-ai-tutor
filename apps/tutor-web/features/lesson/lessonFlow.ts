@@ -99,14 +99,34 @@ export type Stage =
   /** A revision: the goals (numbered from 1) dealt with so far, and whether the revision is over. */
   | { at: "revision"; revised: number[]; over: boolean };
 
+/** The student has switched tutors mid-lesson: who was teaching, and the last thing they said ("" if nothing). */
+export interface Handover {
+  /** The tutor who was teaching, and the one taking over. */
+  from: string;
+  to: string;
+  lastWords: string;
+}
+
 /**
  * Where the lesson stands, for a Ceeq who has just been connected in the
  * middle of it. Her own last words are put to her straight after this note.
- * `spoken` says whether she had said anything to the student yet.
+ * `spoken` says whether she had said anything to the student yet. With a
+ * `handover` she is a different tutor taking over, and is told what the one
+ * before said instead.
  */
-export function carryOverNote(module: ModulePlan, progress: ModuleProgress | undefined, stage: Stage, spoken: boolean): string {
-  const joined = "The line dropped for a moment and you are connected again. Do not greet the student again and do not mention the break.";
-  const last = spoken ? "The last thing you said to the student follows this note." : "You have not said anything to the student yet.";
+export function carryOverNote(module: ModulePlan, progress: ModuleProgress | undefined, stage: Stage, spoken: boolean, handover?: Handover): string {
+  const joined = handover
+    ? `The student has just switched tutors: ${handover.from} was teaching them until now, and from now on you, ${handover.to}, are. Introduce yourself before anything else, then carry the lesson on from where it stands; do not teach again what has been covered.`
+    : "The line dropped for a moment and you are connected again. Do not greet the student again and do not mention the break.";
+  const last = handover
+    ? handover.lastWords
+      ? `The last thing ${handover.from} said to the student was: "${handover.lastWords}"`
+      : `${handover.from} had not said anything to the student yet.`
+    : spoken
+      ? "The last thing you said to the student follows this note."
+      : "You have not said anything to the student yet.";
+  // A question left waiting is asked again by a new tutor (see handoverPrompt), not waited on.
+  spoken = spoken && !handover;
   const quiet = "Say nothing more now. If the student asks you something, answer it briefly.";
   if (stage.at === "revision") {
     if (stage.over) return `(${joined} The student has finished revising this module with you and can see how it went. ${last} ${quiet} ${PACE_REMINDER})`;
@@ -129,6 +149,20 @@ export function carryOverNote(module: ModulePlan, progress: ModuleProgress | und
 
 /** In practice or a revision. */
 export const GO_ON = "(Go on from where you were: tools first, then speak.)";
+/** What a tutor taking over in the middle of a lesson is asked to do first. */
+export function handoverPrompt(stage: Stage, name: string): string {
+  const hello = `Before anything else, say to the student: "Hi, I'm ${name}! I'll be teaching you from here."`;
+  if (stage.at === "quiz") {
+    return stage.report ? `(${hello} Then say you are here if they have a question about the quiz, and stop.)` : `(${hello} Then wish them luck with the quiz in a few words, and stay silent until you are told the result.)`;
+  }
+  if (stage.at === "revision") {
+    return stage.over ? `(${hello} Then say goodbye, and stop.)` : `(${hello} Then go on with the revision: if a question was waiting for the student's answer, ask it again in your own words.)`;
+  }
+  return stage.at === "explain"
+    ? `(${hello} Then carry on explaining from where the lesson stands, using the board as usual.)`
+    : `(${hello} Then, if a question was waiting for the student's answer, ask it again in your own words; otherwise ask the next practice question.)`;
+}
+
 /** The quiz had just been put on the student's screen. */
 export const QUIZ_SHOWN = "(The quiz is now on the student's screen. Wish them luck in one short sentence, then stay silent until you are told the result.)";
 /** The last topic of a revision had just been settled. */

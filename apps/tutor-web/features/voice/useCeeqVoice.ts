@@ -60,6 +60,8 @@ export interface CarryOver {
   lastWords: string;
   /** What to ask of her if she was due to speak when the old connection was lost. */
   prompt: string;
+  /** Stop what is still playing from the old connection, as when another tutor takes over. */
+  cut?: boolean;
 }
 
 const MIC_SAMPLE_RATE = 16000; // must match public/audio-processor.js
@@ -134,7 +136,8 @@ export function useCeeqVoice({ getToken, onToolCall, onTurnEnd, onStudentInput, 
   const heardRef = useRef("");
   const showCaption = useCallback((text: string) => {
     captionRef.current = text;
-    setCaption(text);
+    // The model sometimes carries the board's highlighter and bold marks into its speech; they are not shown.
+    setCaption(text.replace(/==|\*{1,3}/g, ""));
   }, []);
   const setHeard = useCallback((text: string) => {
     heardRef.current = text;
@@ -215,6 +218,11 @@ export function useCeeqVoice({ getToken, onToolCall, onTurnEnd, onStudentInput, 
       if (tokenRef.current?.promise === promise) tokenRef.current = null;
     });
   }, [getToken]);
+
+  /** Drops a token minted ahead of time, so that the next one is minted afresh. */
+  const forget = useCallback(() => {
+    tokenRef.current = null;
+  }, []);
 
   const takeToken = useCallback(() => {
     const t = tokenRef.current;
@@ -987,6 +995,7 @@ export function useCeeqVoice({ getToken, onToolCall, onTurnEnd, onStudentInput, 
       const unanswered = afterStudentRef.current ? heardRef.current.trim() : "";
       // From here the old connection's messages, and its closing, no longer count.
       const generation = ++generationRef.current;
+      if (carry.cut) stopPlayback();
       stopMic();
       sessionRef.current = null;
       old?.close();
@@ -1018,7 +1027,7 @@ export function useCeeqVoice({ getToken, onToolCall, onTurnEnd, onStudentInput, 
       });
       return true;
     },
-    [expectReply, forgetTurn, openSession, stopMic],
+    [expectReply, forgetTurn, openSession, stopMic, stopPlayback],
   );
 
   const sendText = useCallback(
@@ -1107,6 +1116,7 @@ export function useCeeqVoice({ getToken, onToolCall, onTurnEnd, onStudentInput, 
     heard,
     error,
     prepare,
+    forget,
     connect,
     reconnect,
     end,

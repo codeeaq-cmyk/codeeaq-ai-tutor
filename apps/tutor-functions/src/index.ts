@@ -2,12 +2,14 @@ import { logger, setGlobalOptions } from 'firebase-functions';
 import { HttpsError, onCall, type CallableRequest } from 'firebase-functions/v2/https';
 import { defineSecret, defineString } from 'firebase-functions/params';
 import {
+  DEFAULT_TUTOR,
   FUNCTIONS_REGION,
   isQuestionKind,
   MAX_MARK_ITEMS,
   MAX_QUESTIONS_PER_REQUEST,
   parseProfile,
   parseRevisionTopics,
+  tutorFor,
   type ChapterPlan,
   type ChapterRef,
   type GetChapterPlanRequest,
@@ -253,7 +255,9 @@ export const createVoiceSession = onCall<StartVoiceRequest, Promise<StartVoiceRe
     const key = requireKey();
     const model = liveModel.value();
     try {
-      const token = await mintVoiceToken(key, model, voiceName.value(), { ...ref, module, chapterModules, ...(revise ? { revise } : {}) });
+      // Each tutor has a voice of their own; the default tutor's can be set for the project.
+      const voice = ref.profile.tutor && ref.profile.tutor !== DEFAULT_TUTOR ? tutorFor(ref.profile.tutor).voice : voiceName.value();
+      const token = await mintVoiceToken(key, model, voice, { ...ref, module, chapterModules, ...(revise ? { revise } : {}) });
       return { token, model };
     } catch (err) {
       logger.error('Gemini voice token mint failed', { model, err: String(err) });

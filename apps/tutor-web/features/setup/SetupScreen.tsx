@@ -13,6 +13,7 @@ import {
   type ClassLevel,
   type LanguageId,
   type StreamId,
+  type TutorId,
 } from "@codeeaq/shared-types";
 import { AccountMenu } from "@/features/auth/AccountMenu";
 import { CARD, Chip, Icon, PrimaryButton, Wordmark } from "@/features/ui";
@@ -37,7 +38,7 @@ function SetupForm({
   initial,
   onDone,
 }: {
-  initial?: { board: BoardId; classLevel: ClassLevel; stream?: StreamId; language: LanguageId };
+  initial?: { board: BoardId; classLevel: ClassLevel; stream?: StreamId; language: LanguageId; tutor?: TutorId };
   onDone: () => void;
 }) {
   const [board, setBoard] = useState<BoardId>(initial?.board ?? "cbse");
@@ -45,7 +46,8 @@ function SetupForm({
   const [stream, setStream] = useState<StreamId | undefined>(initial?.stream);
   const [language, setLanguage] = useState<LanguageId>(initial?.language ?? "en");
 
-  const profile = parseProfile({ board, classLevel, stream, language });
+  // The tutor is chosen after a chapter (see LearnScreen); a choice already made is kept.
+  const profile = parseProfile({ board, classLevel, stream, language, tutor: initial?.tutor });
 
   const showStream = classLevel !== null && needsStream(classLevel);
   let step = 0;
@@ -94,7 +96,7 @@ function SetupForm({
           </Field>
         )}
 
-        <Field step={++step} label="Ceeq speaks" note="The language Ceeq teaches in." done>
+        <Field step={++step} label="Lessons in" note="The language your tutor teaches in." done>
           {LANGUAGES.map((l) => (
             <Chip key={l.id} selected={language === l.id} onClick={() => setLanguage(l.id)}>
               {l.name}

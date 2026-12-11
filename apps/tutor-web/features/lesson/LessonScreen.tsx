@@ -28,10 +28,11 @@ import {
 import { Watch, type Lapse, type Sight } from "@/features/attention/attention";
 import { SelfView } from "@/features/attention/SelfView";
 import { useCamera, type CameraState } from "@/features/attention/useCamera";
+import { Agenda, type PathStep } from "@/features/board/Agenda";
 import { Board } from "@/features/board/Board";
 import { Missing } from "@/features/chapter/ChapterScreen";
 import { QuizView, type QuizResult } from "@/features/quiz/QuizView";
-import { CARD, Icon, Logo, PRIMARY, PrimaryButton, SECONDARY } from "@/features/ui";
+import { CARD, Icon, PRIMARY, PrimaryButton, SECONDARY } from "@/features/ui";
 import { CeeqOrb } from "@/features/voice/CeeqOrb";
 import { useCeeqVoice, type ToolHandler } from "@/features/voice/useCeeqVoice";
 import { loadQuiz, prefetchQuiz, useChapterPlan } from "@/lib/course";
@@ -39,11 +40,17 @@ import { startVoice } from "@/lib/firebase";
 import { readChapterProgress, savePlan, updateModule, useChapterProgress } from "@/lib/progress";
 import { dayLabel, reasonFor } from "@/lib/revise";
 import { useChapterTarget, type ChapterRouteProps, type ChapterTarget } from "@/lib/target";
+import { useBoardPrefs } from "@/lib/boardPrefs";
+import { useTutor } from "@/lib/tutor";
+import { TutorFace } from "@/features/tutors/TutorFace";
+import { TutorPicker } from "@/features/tutors/TutorPicker";
+import type { Tutor } from "@codeeaq/shared-types";
 import { useTranscript } from "@/lib/transcript";
 import {
   CARRY_ON,
   carryOnLimit,
   carryOverNote,
+  handoverPrompt,
   checkIn,
   Evidence,
   EXPLAIN_AGAIN,
@@ -161,6 +168,8 @@ function ModuleLesson({ target, plan, index, provisional, startWithQuiz, topics 
   const [text, setText] = useState("");
   /** The student has finished the quiz in this sitting. */
   const [quizTaken, setQuizTaken] = useState(false);
+  /** The goal Ceeq last said she is teaching, in this sitting. */
+  const [nowGoal, setNowGoal] = useState<number | null>(null);
   const [outcomes, setOutcomes] = useState<Record<number, Outcome>>({});
   /** The time by which "due" is judged; moved on when the student does something that adds to the list. */
   const [clock, setClock] = useState(() => Date.now());
@@ -264,6 +273,7 @@ function ModuleLesson({ target, plan, index, provisional, startWithQuiz, topics 
           // A result with nothing from the student behind it is not recorded.
           if (status !== "learning" && !evidence.current.allowResult()) return { ok: true };
           // She has moved on to another goal: the last one's board is wiped, so that each goal is taught on a clean one.
+          if (status === "learning") setNowGoal(change.index);
           if (status === "learning" && flow.current.boardGoal !== change.index) {
             flow.current.boardGoal = change.index;
             const since = flow.current.boardMark;
@@ -365,6 +375,11 @@ function ModuleLesson({ target, plan, index, provisional, startWithQuiz, topics 
   );
 
   const { transcript, toggleTranscript } = useTranscript();
+  const boardPrefs = useBoardPrefs();
+  const tutor = useTutor();
+  const [choosingTutor, setChoosingTutor] = useState(false);
+  /** The lesson was paused for the choice of tutor, and carries on when it is made. */
+  const pausedForTutors = useRef(false);
 
   // ---------- Keeping the explanation going ----------
   //
@@ -438,15 +453,21 @@ function ModuleLesson({ target, plan, index, provisional, startWithQuiz, topics 
 
   /**
    * Carries the lesson over to a new connection, where Ceeq is told where it
-   * stands and what she last said. False if that could not be started.
+   * stands and what she last said. False if that could not be started. With
+   * `from`, the student has switched tutors: the new one takes over from the
+   * tutor named, and what was still playing stops.
    */
   const carryOver = useCallback(
-    (voiceNow: ReturnType<typeof useCeeqVoice>) => {
+    (voiceNow: ReturnType<typeof useCeeqVoice>, handover?: { from: string; to: string }) => {
       const saved = readChapterProgress(target.key)?.modules[mod.id];
       const lastWords = voiceNow.lastWords();
       const revised = topics ? topics.filter((t) => flow.current.settled.has(t.index)).map((t) => t.index + 1) : null;
       const { mode: modeNow, view: viewNow, quizReport: report, resultDue } = flow.current;
       const stage: Stage = viewNow === "quiz" ? { at: "quiz", report } : revised ? { at: "revision", revised, over: viewNow === "done" } : { at: modeNow };
+      if (handover) {
+        const note = carryOverNote(mod, saved, stage, !!lastWords, { ...handover, lastWords });
+        return voiceNow.reconnect({ note, lastWords: "", prompt: handoverPrompt(stage, handover.to), cut: true });
+      }
       // What is asked of her if she was due to speak when the old connection was lost.
       let prompt: string;
       if (viewNow === "quiz") prompt = !report ? QUIZ_SHOWN : resultDue ? quizResultPrompt(report) : GO_ON;
@@ -529,6 +550,7 @@ function ModuleLesson({ target, plan, index, provisional, startWithQuiz, topics 
       flow.current.resultDue = false;
       flow.current.finished = false;
       flow.current.boardGoal = null;
+      setNowGoal(null);
       flow.current.boardMark = boardRef.current.updates ?? 0;
       forgetLapse();
       setQuizTaken(false);
@@ -842,6 +864,43 @@ function ModuleLesson({ target, plan, index, provisional, startWithQuiz, topics 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // A token minted ahead of time carries the tutor it was minted for: a new choice needs a new one.
+  // In the middle of a lesson the new tutor takes over at once, from where the lesson stands.
+  const { forget, prepare } = voice;
+  const teaching = useRef(tutor);
+  useEffect(() => {
+    const before = teaching.current;
+    if (before.id === tutor.id) return;
+    teaching.current = tutor;
+    forget();
+    const voiceNow = voiceRef.current;
+    if (voiceNow?.status === "live") carryOver(voiceNow, { from: before.name, to: tutor.name });
+    else prepare();
+    // The lesson waited for the new tutor, who is now on the way.
+    if (pausedForTutors.current) {
+      pausedForTutors.current = false;
+      resumeLesson();
+    }
+  }, [tutor, forget, prepare, carryOver, resumeLesson]);
+
+  // While the student chooses, the lesson is paused, so that the voices can be heard.
+  const openTutors = () => {
+    if (live && !flow.current.paused) {
+      pauseLesson();
+      pausedForTutors.current = true;
+    }
+    setChoosingTutor(true);
+  };
+  const closeTutors = (chosen: string | null) => {
+    setChoosingTutor(false);
+    // A new tutor carries the lesson on once connected (see above): the old voice is not heard again.
+    if (chosen && chosen !== tutor.id) return;
+    if (pausedForTutors.current) {
+      pausedForTutors.current = false;
+      resumeLesson();
+    }
+  };
+
   const loadQuestions = useCallback(
     (fresh: boolean) => loadQuiz(target.key, target.ref, mod, fresh).then((quiz) => quiz.questions),
     [target, mod],
@@ -908,42 +967,63 @@ function ModuleLesson({ target, plan, index, provisional, startWithQuiz, topics 
       : paused
         ? PAUSED_HINT[pausedFor ?? "student"]
         : revising
-          ? "Ceeq goes over each topic, then asks you about it. Answer out loud, or type."
+          ? `${tutor.name} goes over each topic, then asks you about it. Answer out loud, or type.`
           : mode === "explain"
-            ? "Ceeq is explaining. Ask a question any time."
+            ? `${tutor.name} is explaining. Ask a question any time.`
             : "Your turn. Answer out loud, or type.";
   const next = nextModule
     ? { href: target.href(nextModule.id), label: `Next: ${nextModule.title}` }
     : { href: target.href(), label: "Back to chapter" };
   // After a quiz in the lesson, offer to go over what it showed up. A revision has just done that.
   const toRevise = revising ? 0 : dueGoals(progress, clock).length;
-  const emptyBoard = busy
-    ? "Ceeq is getting ready…"
-    : live
-      ? "Ceeq will write here as she teaches."
-      : revising
-        ? "Press Start and Ceeq will go over these topics with you."
-        : "Press Start and Ceeq will explain this module, then practise it with you.";
+  const emptyBoard = busy ? `${tutor.name} is getting ready…` : `${tutor.name} will write here while teaching.`;
   const topicList = topics && <RevisionTopics module={mod} topics={topics} weak={progress?.weak} outcomes={outcomes} now={clock} />;
 
-  const viewToggle =
+  // The lesson's path, in the corner of the board: its goals, or the topics being revised.
+  const due = dueGoals(progress, clock).map((g) => g.index);
+  const nowTopic = topics?.find((t) => !outcomes[t.index])?.index;
+  const open = (i: number) => goals[i] !== "understood" && goals[i] !== "practice";
+  const nowStep = !live ? undefined : nowGoal !== null && open(nowGoal) ? nowGoal : mod.goals.findIndex((_, i) => open(i));
+  const steps: PathStep[] = topics
+    ? topics.map((t) => ({
+        text: mod.goals[t.index],
+        state: outcomes[t.index] === "got" ? "done" : outcomes[t.index] === "later" ? "again" : live && t.index === nowTopic ? "now" : "todo",
+      }))
+    : mod.goals.map((goal, i) => ({
+        text: goal,
+        state: goals[i] === "understood" ? "done" : goals[i] === "practice" ? "again" : i === nowStep ? "now" : goals[i] === "learning" ? "started" : "todo",
+        note: goals[i] === "practice" ? "practise again" : due.includes(i) ? "to revise" : undefined,
+      }));
+  const answered = progress ? progress.correct + progress.incorrect : 0;
+  const path = (
+    <Agenda
+      title={revising ? "Revising" : "Today’s path"}
+      steps={steps}
+      footer={answered > 0 ? `${progress!.correct} of ${answered} answers right` : undefined}
+    />
+  );
+
+  const quizButton =
     view === "lesson" ? (
-      <button onClick={openQuiz} className={`${SECONDARY} w-full text-sm`}>
+      <button onClick={openQuiz} className={`${SECONDARY} py-2! text-sm`}>
         <Icon name="exam" className="h-4.5 w-4.5" />
         {best ? "Retake the quiz" : "Take the quiz"}
       </button>
     ) : (
-      <button onClick={backToLesson} className={`${SECONDARY} w-full text-sm`}>
+      <button onClick={backToLesson} className={`${SECONDARY} py-2! text-sm`}>
         <Icon name="pencil" className="h-4.5 w-4.5" />
         Back to the whiteboard
       </button>
     );
   const parts = !revising && <Parts current={part} onSelect={goToPart} disabled={busy} />;
-  const transcriptToggle = <TranscriptToggle on={transcript} onToggle={toggleTranscript} />;
+  // A question on the board can be answered with a tap while the student could answer it out loud.
+  const onAnswer = live && !paused && view === "lesson" ? (answer: string) => void voice.sendText(answer) : undefined;
+  // Before the lesson starts, the board is a card to start it from.
+  const showStart = !live && view === "lesson" && board.blocks.length === 0;
 
   return (
-    <div className="flex h-dvh flex-col">
-      <header className="flex items-center gap-3 border-b border-line bg-surface px-3 py-2.5 sm:px-5">
+    <div className="flex h-dvh flex-col bg-paper">
+      <header className="relative z-20 flex items-center gap-2 border-b border-line/70 bg-paper/90 px-3 py-2 backdrop-blur sm:gap-3 sm:px-5">
         <Link
           href={target.href()}
           onClick={voice.end}
@@ -952,192 +1032,183 @@ function ModuleLesson({ target, plan, index, provisional, startWithQuiz, topics 
         >
           <Icon name="back" />
         </Link>
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 lg:max-w-88 lg:flex-none">
           <div className="truncate text-xs text-muted">
             {target.chapter} · {topics ? `Revision · ${topics.length === 1 ? "1 topic" : `${topics.length} topics`}` : `Module ${index + 1} of ${plan.modules.length}`}
           </div>
           <h1 className="truncate font-bold">{mod.title}</h1>
         </div>
-        {best && (
-          <span className="hidden items-center gap-1.5 rounded-full bg-accent-soft px-3 py-1 text-sm font-medium text-accent sm:inline-flex">
-            <Icon name="trophy" className="h-4 w-4" />
-            Best quiz <span className="font-bold tabular-nums">{best.score}/{best.total}</span>
-          </span>
-        )}
-        {/* On wide screens the logo is Ceeq herself, in her panel. */}
-        <Logo size={28} className="lg:hidden" />
+        <div className="hidden min-w-0 flex-1 justify-center lg:flex">{parts}</div>
+        <div className="flex shrink-0 items-center gap-2">
+          {best && (
+            <span className="hidden items-center gap-1.5 rounded-full bg-accent-soft px-3 py-1 text-sm font-medium text-accent xl:inline-flex">
+              <Icon name="trophy" className="h-4 w-4" />
+              Best quiz <span className="font-bold tabular-nums">{best.score}/{best.total}</span>
+            </span>
+          )}
+          {!showStart && <div className="hidden lg:block">{quizButton}</div>}
+          {selfView(true)}
+          <LessonSettings captions={transcript} onCaptions={toggleTranscript} board={boardPrefs} tutor={tutor} onTutor={openTutors} />
+        </div>
       </header>
 
-      {/* On wide screens these live in Ceeq's panel. */}
-      <div className="flex items-center justify-between gap-2 overflow-x-auto border-b border-line bg-surface px-3 py-2 sm:px-5 lg:hidden">
-        {parts || <span />}
-        <div className="flex shrink-0 items-center gap-2">
-          {selfView(true)}
-          {transcriptToggle}
-        </div>
-      </div>
+      {/* On a phone the parts have a row of their own. */}
+      {parts && <div className="no-scrollbar overflow-x-auto border-b border-line/70 bg-paper px-3 py-2 sm:px-5 lg:hidden">{parts}</div>}
 
-      <div className="flex min-h-0 flex-1">
-        <section className={`min-w-0 flex-1 overflow-y-auto ${view === "lesson" ? "board-dots" : "bg-surface"}`} aria-label={view === "quiz" ? "Quiz" : view === "done" ? "Revision summary" : "Whiteboard"}>
-          {view === "quiz" ? (
-            <QuizView
-              moduleTitle={mod.title}
-              load={loadQuestions}
-              onFinished={onQuizFinished}
-              onActivity={voice.stillHere}
-              // From a revision, "revisit the lesson" means the whole lesson, which is another page.
-              onRevisitLesson={revising ? () => router.push(target.href(mod.id)) : live ? backToLesson : start}
-              next={next}
-              revise={toRevise ? { href: target.href(mod.id, { revise: true }), count: toRevise } : undefined}
-            />
-          ) : view === "done" ? (
-            <div className="mx-auto max-w-2xl px-5 py-6 sm:px-8 sm:py-10">
-              <div className="mb-5 text-sm font-medium text-muted">Revision · {mod.title}</div>
-              <h2 className="text-2xl font-bold tracking-tight">Revision done</h2>
-              <p className="mt-1 text-muted">Here is how each topic went. Ceeq will remind you when one needs another look.</p>
-              <div className={`mt-6 p-5 ${CARD}`}>{topicList}</div>
-              <div className="mt-6 flex flex-wrap gap-3">
-                <Link href={target.href()} onClick={voice.end} className="inline-flex items-center gap-2 rounded-xl bg-accent px-5 py-3 font-semibold text-accent-fg shadow-accent transition hover:bg-accent-strong active:scale-[0.98]">
-                  Back to chapter <Icon name="chevron" className="h-4 w-4" />
-                </Link>
-                <button onClick={openQuiz} className={`${SECONDARY} py-3`}>
-                  {best ? "Retake the quiz" : "Take the quiz"}
-                </button>
-              </div>
+      <section className={`min-h-0 flex-1 overflow-y-auto ${view === "lesson" ? "board-dots" : "bg-surface"}`} aria-label={view === "quiz" ? "Quiz" : view === "done" ? "Revision summary" : "Whiteboard"}>
+        {view === "quiz" ? (
+          <QuizView
+            moduleTitle={mod.title}
+            load={loadQuestions}
+            onFinished={onQuizFinished}
+            onActivity={voice.stillHere}
+            // From a revision, "revisit the lesson" means the whole lesson, which is another page.
+            onRevisitLesson={revising ? () => router.push(target.href(mod.id)) : live ? backToLesson : start}
+            next={next}
+            revise={toRevise ? { href: target.href(mod.id, { revise: true }), count: toRevise } : undefined}
+          />
+        ) : view === "done" ? (
+          <div className="mx-auto max-w-2xl px-5 py-6 sm:px-8 sm:py-10">
+            <div className="mb-5 text-sm font-medium text-muted">Revision · {mod.title}</div>
+            <h2 className="text-2xl font-bold tracking-tight">Revision done</h2>
+            <p className="mt-1 text-muted">Here is how each topic went. Ceeq will remind you when one needs another look.</p>
+            <div className={`mt-6 p-5 ${CARD}`}>{topicList}</div>
+            <div className="mt-6 flex flex-wrap gap-3">
+              <Link href={target.href()} onClick={voice.end} className={PRIMARY}>
+                Back to chapter <Icon name="chevron" className="h-4 w-4" />
+              </Link>
+              <button onClick={openQuiz} className={`${SECONDARY} py-3`}>
+                {best ? "Retake the quiz" : "Take the quiz"}
+              </button>
             </div>
-          ) : (
-            <Board board={board} empty={emptyBoard} paused={paused} />
-          )}
-        </section>
-
-        <aside className="hidden w-104 shrink-0 flex-col gap-5 overflow-y-auto border-l border-line bg-bg p-5 lg:flex xl:w-120">
-          <CeeqOrb activity={paused ? "idle" : voice.activity} getLevel={voice.getLevel} />
-          {selfView(false)}
-          {!live && (
-            <div>
-              <PrimaryButton onClick={start} disabled={busy} className="w-full text-lg">
-                {startLabel}
-              </PrimaryButton>
-              <p className="mt-2 text-sm text-muted">{notice ?? CAMERA_NOTE}</p>
-            </div>
-          )}
-          {revising ? (
-            hint && <p className="text-sm text-muted">{hint}</p>
-          ) : (
-            <div>
-              {parts}
-              {hint && <p className="mt-2.5 text-sm text-muted">{hint}</p>}
-            </div>
-          )}
-          {/* What Ceeq says is for listening to. It is written out only if the student asks. */}
-          <div>
-            {transcriptToggle}
-            {transcript &&
-              (voice.caption ? (
-                <p className="mt-3 text-[15px] leading-relaxed text-muted">{voice.caption}</p>
-              ) : (
-                <p className="mt-3 text-sm text-muted">What Ceeq says will be written here.</p>
-              ))}
           </div>
-          {/* Once a revision is done the main panel shows how each topic went. */}
-          {topics ? (
-            view !== "done" && <div className={`p-5 ${CARD}`}>{topicList}</div>
-          ) : (
-            <div className={`p-5 ${CARD}`}>
-              <Goals module={mod} statuses={goals} due={dueGoals(progress, clock).map((g) => g.index)} />
+        ) : showStart ? (
+          <div className="flex min-h-full items-center justify-center p-4 sm:p-8">
+            <div className="grid w-full max-w-4xl items-start gap-6 rounded-3xl border border-line bg-surface/85 p-6 shadow-lift backdrop-blur sm:p-8 md:grid-cols-[minmax(0,1fr)_18rem] md:gap-10">
+              <div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <CeeqOrb activity="idle" getLevel={voice.getLevel} size={60} tutor={tutor} />
+                  <button onClick={openTutors} className={`${SECONDARY} ml-auto py-1.5! text-sm`}>
+                    Change tutor
+                  </button>
+                </div>
+                <h2 className="mt-6 font-(family-name:--font-hand) text-3xl leading-tight font-bold text-balance sm:text-4xl">{mod.title}</h2>
+                <p className="mt-3 text-[15px] leading-relaxed text-muted">
+                  {revising
+                    ? `A short revision of what slipped. ${tutor.name} goes over each topic on the board, then asks you about it.`
+                    : `${tutor.name} explains it on the board while talking, then you practise together, then a short quiz. Ask a question any time.`}
+                </p>
+                <div className="mt-6 flex flex-wrap items-center gap-3">
+                  <PrimaryButton onClick={start} disabled={busy} className="min-w-48 text-lg">
+                    {busy ? (
+                      <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden />
+                    ) : (
+                      <Icon name="play" className="h-5 w-5" />
+                    )}
+                    {startLabel}
+                  </PrimaryButton>
+                  {quizButton}
+                </div>
+                <p className={`mt-3 text-sm ${cameraNotice || voice.error ? "font-medium text-(--ink-amber)" : "text-muted"}`}>{notice ?? CAMERA_NOTE}</p>
+              </div>
+              <div className={`board ${boardPrefs.hand ? "board-hand" : ""}`}>{path}</div>
             </div>
-          )}
-          {progress && progress.correct + progress.incorrect > 0 && (
-            <p className="text-sm text-muted">
-              {progress.correct} of {progress.correct + progress.incorrect} answers right
-            </p>
-          )}
-          <div className="mt-auto">{viewToggle}</div>
-        </aside>
-      </div>
-
-      {/* On wide screens the start button lives in Ceeq's panel, so the bar only shows during a lesson. */}
-      <footer className={`border-t border-line bg-surface px-3 py-3 sm:px-5 ${live ? "" : "lg:hidden"}`}>
-        {(notice || !live) && <p className={`mb-2 text-sm text-muted ${live ? "text-center" : "text-right"}`}>{notice ?? CAMERA_NOTE}</p>}
-        {/* On wide screens Ceeq's panel says so. */}
-        {live && paused && hint && <p className="mb-2 text-center text-sm text-muted lg:hidden">{hint}</p>}
-        {live && transcript && voice.caption && view === "lesson" && (
-          <p className="mx-auto mb-2 line-clamp-2 max-w-3xl px-1 text-sm text-muted lg:hidden">{voice.caption}</p>
-        )}
-        {live ? (
-          <div className="mx-auto flex max-w-3xl items-center gap-2">
-            <div className="lg:hidden">
-              <CeeqOrb activity={paused ? "idle" : voice.activity} getLevel={voice.getLevel} size={36} showLabel={false} />
-            </div>
-            <button
-              onClick={voice.toggleMic}
-              className={`grid h-11 w-11 shrink-0 place-items-center rounded-full transition duration-200 active:scale-95 ${
-                voice.micOn ? "bg-accent text-accent-fg shadow-accent" : "bg-surface-2 text-muted"
-              }`}
-              aria-label={voice.micOn ? "Mute microphone" : "Unmute microphone"}
-              title={voice.micOn ? "Mic on — just talk" : "Mic off"}
-            >
-              <Icon name={voice.micOn ? "mic" : "mic-off"} />
-            </button>
-            <form onSubmit={onSend} className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-full border border-line bg-bg pr-1.5 pl-4 transition focus-within:border-accent focus-within:ring-4 focus-within:ring-accent/15">
-              <input
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                placeholder={voice.heard || (explaining ? "Ask a question any time" : view === "quiz" ? "Message Ceeq" : voice.micOn ? "Just talk, or type here" : "Type your answer")}
-                className="plain-focus min-w-0 flex-1 bg-transparent py-2.5 placeholder:text-muted"
-                maxLength={500}
-              />
-              <button type="submit" disabled={!text.trim()} className="grid h-9 w-9 place-items-center rounded-full bg-accent text-accent-fg transition hover:bg-accent-strong disabled:bg-line disabled:text-muted" aria-label="Send">
-                <Icon name="send" className="h-4 w-4" />
-              </button>
-            </form>
-            {view === "lesson" && (
-              <button
-                onClick={togglePause}
-                className={`grid h-11 w-11 shrink-0 place-items-center rounded-full transition-colors ${paused ? "bg-accent text-accent-fg" : "text-muted hover:bg-surface-2 hover:text-fg"}`}
-                aria-label={paused ? `Carry on with the ${revising ? "revision" : "lesson"}` : `Pause the ${revising ? "revision" : "lesson"}`}
-                title={paused ? "Carry on from where it stopped" : "Pause"}
-              >
-                <Icon name={paused ? "play" : "pause"} />
-              </button>
-            )}
-            <button
-              onClick={voice.end}
-              className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-muted hover:bg-surface-2 hover:text-fg"
-              aria-label={revising ? "End revision" : "End lesson"}
-              title={revising ? "End revision" : "End lesson"}
-            >
-              <Icon name="stop" />
-            </button>
           </div>
         ) : (
-          <div className="flex items-center justify-end gap-2">
-            <div className="w-40">{viewToggle}</div>
-            <PrimaryButton onClick={start} disabled={busy} className="min-w-44">
-              {startLabel}
-            </PrimaryButton>
-          </div>
+          <Board board={board} empty={emptyBoard} paused={paused} hand={boardPrefs.hand} zoom={boardPrefs.zoom} agenda={path} onAnswer={onAnswer} />
         )}
-      </footer>
+      </section>
+
+      {!showStart && (
+        <footer className="relative z-10 border-t border-line/70 bg-paper/95 px-3 pt-2.5 pb-3 backdrop-blur sm:px-5">
+          {live && transcript && voice.caption && view === "lesson" && (
+            <p className="mx-auto mb-2 line-clamp-2 max-w-3xl px-1 text-center text-lg leading-snug">{voice.caption}</p>
+          )}
+          {(notice || hint || !live) && <p className="mx-auto mb-2 max-w-3xl text-center text-sm text-muted">{notice ?? hint ?? CAMERA_NOTE}</p>}
+          {live ? (
+            <div className="mx-auto flex max-w-3xl items-center gap-2">
+              <button
+                onClick={openTutors}
+                className="group relative shrink-0 rounded-full"
+                aria-label={`${tutor.name} is teaching. Switch tutor`}
+                title="Switch tutor"
+              >
+                <CeeqOrb activity={paused ? "idle" : voice.activity} getLevel={voice.getLevel} size={40} showLabel={false} tutor={tutor} />
+                <span className="absolute -right-1 -bottom-1 grid h-5 w-5 place-items-center rounded-full border border-line bg-surface text-muted shadow-card transition group-hover:text-accent" aria-hidden>
+                  <Icon name="refresh" className="h-3 w-3" />
+                </span>
+              </button>
+              <button
+                onClick={voice.toggleMic}
+                className={`grid h-11 w-11 shrink-0 place-items-center rounded-full transition duration-200 active:scale-95 ${
+                  voice.micOn ? "bg-accent text-accent-fg shadow-accent" : "bg-surface-2 text-muted"
+                }`}
+                aria-label={voice.micOn ? "Mute microphone" : "Unmute microphone"}
+                title={voice.micOn ? "Mic on — just talk" : "Mic off"}
+              >
+                <Icon name={voice.micOn ? "mic" : "mic-off"} />
+              </button>
+              <form onSubmit={onSend} className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-full border border-line bg-surface pr-1.5 pl-4 shadow-card transition focus-within:border-accent focus-within:ring-4 focus-within:ring-accent/15">
+                <input
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
+                  placeholder={voice.heard || (explaining ? "Ask a question any time" : view === "quiz" ? `Message ${tutor.name}` : voice.micOn ? "Just talk, or type here" : "Type your answer")}
+                  className="plain-focus min-w-0 flex-1 bg-transparent py-2.5 placeholder:text-muted"
+                  maxLength={500}
+                />
+                <button type="submit" disabled={!text.trim()} className="grid h-9 w-9 place-items-center rounded-full bg-accent text-accent-fg transition hover:bg-accent-strong disabled:bg-line disabled:text-muted" aria-label="Send">
+                  <Icon name="send" className="h-4 w-4" />
+                </button>
+              </form>
+              {view === "lesson" && (
+                <button
+                  onClick={togglePause}
+                  className={`grid h-11 w-11 shrink-0 place-items-center rounded-full transition-colors ${paused ? "bg-accent text-accent-fg shadow-accent" : "text-muted hover:bg-surface-2 hover:text-fg"}`}
+                  aria-label={paused ? `Carry on with the ${revising ? "revision" : "lesson"}` : `Pause the ${revising ? "revision" : "lesson"}`}
+                  title={paused ? "Carry on from where it stopped" : "Pause"}
+                >
+                  <Icon name={paused ? "play" : "pause"} />
+                </button>
+              )}
+              <button
+                onClick={voice.end}
+                className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-muted hover:bg-surface-2 hover:text-fg"
+                aria-label={revising ? "End revision" : "End lesson"}
+                title={revising ? "End revision" : "End lesson"}
+              >
+                <Icon name="stop" />
+              </button>
+            </div>
+          ) : (
+            <div className="mx-auto flex max-w-3xl items-center justify-center gap-2">
+              {quizButton}
+              <PrimaryButton onClick={start} disabled={busy} className="min-w-44">
+                {startLabel}
+              </PrimaryButton>
+            </div>
+          )}
+        </footer>
+      )}
+      <TutorPicker open={choosingTutor} onClose={closeTutors} live={live} />
     </div>
   );
 }
 
 /** Said beside the Start button: the lesson needs the camera, and what it is for. */
-const CAMERA_NOTE = "Ceeq needs your camera to check you’re with the lesson. It stays on this device: nothing is recorded or sent.";
+const CAMERA_NOTE = "The lesson uses your camera to check you’re with it. It stays on this device: nothing is recorded or sent.";
 
 /** What the student is told while the camera is being asked for, or when it cannot be had. */
 const CAMERA_NOTICE: Partial<Record<CameraState, string>> = {
   starting: "Allow the camera to start the lesson.",
-  blocked: "Ceeq needs your camera to start the lesson. Allow the camera for this site in your browser’s settings, then press Start again.",
-  missing: "Ceeq needs a camera to start the lesson, and none was found on this device.",
+  blocked: "The lesson needs your camera to start. Allow the camera for this site in your browser’s settings, then press Start again.",
+  missing: "The lesson needs a camera to start, and none was found on this device.",
   busy: "Your camera couldn’t be started. Close any other app that is using it, then press Start again.",
 };
 
 /** What a paused lesson says, by why it is paused. */
 const PAUSED_HINT: Record<PauseReason, string> = {
   student: "Paused. Press play to carry on from where it stopped.",
-  away: "Paused while Ceeq couldn’t see you. It carries on when you’re back in front of the camera, or press play.",
+  away: "Paused while your tutor couldn’t see you. It carries on when you’re back in front of the camera, or press play.",
   left: "Paused while you were in another app. It carries on when you come back.",
   camera: "Paused: your camera went off. Turn it back on to carry on.",
 };
@@ -1145,8 +1216,8 @@ const PAUSED_HINT: Record<PauseReason, string> = {
 type Part = LessonMode | "quiz";
 
 const PARTS: { id: Part; label: string; go: string }[] = [
-  { id: "explain", label: "Explain", go: "Hear Ceeq explain this module" },
-  { id: "practice", label: "Practise", go: "Practise with Ceeq" },
+  { id: "explain", label: "Explain", go: "Hear this module explained" },
+  { id: "practice", label: "Practise", go: "Practise with your tutor" },
   { id: "quiz", label: "Quiz", go: "Take the quiz" },
 ];
 
@@ -1176,22 +1247,129 @@ function Parts({ current, onSelect, disabled }: { current: Part; onSelect: (part
   );
 }
 
-/** Turns the written version of what Ceeq says on or off. */
-function TranscriptToggle({ on, onToggle }: { on: boolean; onToggle: () => void }) {
+/** Two ways a setting can be, side by side. */
+function Segmented<T extends string | boolean>({ value, options, onChange, label }: { value: T; options: { value: T; label: React.ReactNode }[]; onChange: (value: T) => void; label: string }) {
   return (
-    <button
-      type="button"
-      onClick={onToggle}
-      aria-pressed={on}
-      aria-label="Transcript of what Ceeq says"
-      title={on ? "Hide what Ceeq is saying" : "Show what Ceeq is saying, in writing"}
-      className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm text-muted shadow-card transition-colors hover:text-fg ${on ? "border-accent bg-accent-soft" : "border-line bg-surface hover:border-accent/40"}`}
-    >
-      <Icon name="transcript" className="h-4 w-4" />
-      {/* On a phone there is room for the picture and the word after it only. */}
-      <span className="hidden sm:inline">Transcript:</span>
-      <span className="font-medium text-fg">{on ? "On" : "Off"}</span>
-    </button>
+    <div role="radiogroup" aria-label={label} className="flex rounded-full bg-surface-2 p-1">
+      {options.map((o) => (
+        <button
+          key={String(o.value)}
+          type="button"
+          role="radio"
+          aria-checked={value === o.value}
+          onClick={() => onChange(o.value)}
+          className={`min-h-9 flex-1 rounded-full px-3.5 text-sm font-semibold transition ${value === o.value ? "bg-surface text-fg shadow-card" : "text-muted hover:text-fg"}`}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** The lesson's settings: captions of what Ceeq says, and how the board is written. */
+function LessonSettings({
+  captions,
+  onCaptions,
+  board,
+  tutor,
+  onTutor,
+}: {
+  captions: boolean;
+  onCaptions: () => void;
+  board: ReturnType<typeof useBoardPrefs>;
+  tutor: Tutor;
+  /** Opens the choice of tutor. */
+  onTutor: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (e: PointerEvent) => {
+      if (!root.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const row = "flex items-center justify-between gap-4";
+  return (
+    <div ref={root} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        aria-label="Lesson settings"
+        className={`grid h-10 w-10 place-items-center rounded-full border shadow-card transition ${open ? "border-accent bg-accent-soft text-accent" : "border-line bg-surface text-muted hover:border-accent/40 hover:text-fg"}`}
+      >
+        <Icon name="settings" />
+      </button>
+      {open && (
+        <div role="dialog" aria-label="Lesson settings" className="rise-in absolute right-0 z-40 mt-2 w-[min(21rem,calc(100vw-1.5rem))] space-y-4 rounded-2xl border border-line bg-surface p-4 shadow-lift">
+          <div className={row}>
+            <span className="flex min-w-0 items-center gap-2.5">
+              <TutorFace tutor={tutor} size={36} />
+              <span className="min-w-0 leading-tight">
+                <span className="block text-sm font-semibold">Tutor: {tutor.name}</span>
+                <span className="block text-xs text-muted">{tutor.tagline}</span>
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                onTutor();
+              }}
+              className={`${SECONDARY} py-1.5! text-sm`}
+            >
+              Change
+            </button>
+          </div>
+          <div className={row}>
+            <span className="text-sm font-semibold">Captions</span>
+            <div className="w-44">
+              <Segmented label="Captions" value={captions} onChange={(on) => on !== captions && onCaptions()} options={[{ value: true, label: "Show" }, { value: false, label: "Hide" }]} />
+            </div>
+          </div>
+          <div className={row}>
+            <span className="text-sm font-semibold">Board writing</span>
+            <div className="w-44">
+              <Segmented
+                label="Board writing"
+                value={board.hand}
+                onChange={board.setHand}
+                options={[
+                  { value: true, label: <span className="font-(family-name:--font-hand) text-[15px]">Handwriting</span> },
+                  { value: false, label: "Plain" },
+                ]}
+              />
+            </div>
+          </div>
+          <div className={row}>
+            <span className="text-sm font-semibold">Board size</span>
+            <div className="flex w-44 items-center justify-between rounded-full bg-surface-2 p-1">
+              <button type="button" onClick={() => board.stepZoom(-1)} disabled={!board.canZoom.out} className="grid h-9 w-9 place-items-center rounded-full text-muted hover:bg-surface hover:text-fg disabled:opacity-30" aria-label="Smaller">
+                <Icon name="minus" className="h-4 w-4" />
+              </button>
+              <span className="text-sm font-semibold tabular-nums">{Math.round(board.zoom * 100)}%</span>
+              <button type="button" onClick={() => board.stepZoom(1)} disabled={!board.canZoom.in} className="grid h-9 w-9 place-items-center rounded-full text-muted hover:bg-surface hover:text-fg disabled:opacity-30" aria-label="Larger">
+                <Icon name="plus" className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+          <p className="border-t border-line pt-3 text-xs text-muted">Captions write out what your tutor says. Your tutor goes with you to any device; the rest is kept on this one.</p>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -1201,36 +1379,6 @@ const STATUS_STYLE = {
   understood: "border-(--ink-green) bg-(--ink-green) text-white",
   practice: "border-(--ink-amber)",
 } as const;
-
-/** The module's checklist. `due` lists the goals (by index) the student has to revise now. */
-function Goals({ module, statuses, due }: { module: ModulePlan; statuses: GoalStatus[]; due: number[] }) {
-  return (
-    <div>
-      <h2 className="mb-3 text-xs font-bold tracking-wider text-muted uppercase">In this module</h2>
-      <ol className="space-y-2.5">
-        {module.goals.map((goal, i) => {
-          const status = statuses[i] ?? "todo";
-          return (
-            <li key={i} className="flex items-start gap-3">
-              <span className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full border-2 ${STATUS_STYLE[status]}`}>
-                {status === "understood" && <Icon name="check" className="h-3 w-3" />}
-                {status === "learning" && <span className="h-1.5 w-1.5 rounded-full bg-accent" />}
-              </span>
-              <span className={`text-sm leading-snug ${status === "learning" ? "font-medium" : status === "todo" ? "text-muted" : ""}`}>
-                {goal}
-                {status === "practice" ? (
-                  <span className="ml-1.5 text-xs text-(--ink-amber)">practise again</span>
-                ) : (
-                  due.includes(i) && <span className="ml-1.5 text-xs text-(--ink-amber)">to revise</span>
-                )}
-              </span>
-            </li>
-          );
-        })}
-      </ol>
-    </div>
-  );
-}
 
 /** The topics of a revision, each with why it is here and, once dealt with, how it went. */
 function RevisionTopics({

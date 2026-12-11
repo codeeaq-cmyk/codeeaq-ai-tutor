@@ -15,6 +15,11 @@
   /* Warm highlight for the odd thing worth celebrating: a streak, a best score. */
   --warm: #ea580c;
 
+  /* The lesson's whiteboard: warm paper, and a light blue highlighter for key words. */
+  --paper: #fffcf3;
+  --paper-dot: rgb(120 100 60 / 0.1);
+  --marker: rgb(125 200 255 / 0.48);
+
   /* Whiteboard ink, also used for right, wrong and "to revise": dark enough to read as text on white. */
   --ink-accent: #4f46e5;
   --ink-blue: #2563eb;
@@ -38,6 +43,7 @@
   --color-accent-fg: var(--accent-fg);
   --color-accent-soft: var(--accent-soft);
   --color-warm: var(--warm);
+  --color-paper: var(--paper);
   --font-sans: var(--font-jakarta);
   --font-mono: var(--font-geist-mono);
 }
@@ -93,8 +99,10 @@ body {
  */
 @keyframes ink-word {
   from {
-    opacity: 0;
-    transform: translateY(0.3em);
+    clip-path: inset(-0.4em 100% -0.4em -0.3em);
+  }
+  to {
+    clip-path: inset(-0.4em -0.5em -0.4em -0.3em);
   }
 }
 @keyframes ink-pop {
@@ -161,12 +169,47 @@ body {
   animation-delay: calc(var(--at, 0) * 1ms);
   animation-fill-mode: both;
 }
-/* A word written with a pen. */
+/* A word written with a pen: uncovered from left to right, as long as its letters take (--dur). */
 .ink-word {
   display: inline-block;
   animation-name: ink-word;
-  animation-duration: 240ms;
-  animation-timing-function: ease-out;
+  animation-duration: var(--dur, 240ms);
+  animation-timing-function: linear;
+}
+/* A key word gone over with a highlighter once it is written. */
+/* A tutor's voice playing: three bars rising and falling. */
+@keyframes voice-bar {
+  0%,
+  100% {
+    height: 30%;
+  }
+  50% {
+    height: 100%;
+  }
+}
+
+@keyframes marker-swipe {
+  from {
+    background-size: 0% 72%;
+  }
+}
+.marker {
+  color: inherit;
+  background-color: transparent;
+  background-image: linear-gradient(100deg, transparent 0, var(--marker) 0.15em, var(--marker) calc(100% - 0.15em), transparent 100%);
+  background-repeat: no-repeat;
+  background-position: 0 70%;
+  background-size: 100% 72%;
+  border-radius: 0.25em;
+  padding-inline: 0.12em;
+  margin-inline: -0.12em;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  animation: marker-swipe 450ms ease-out both;
+  animation-delay: calc(var(--at, 0) * 1ms);
+}
+.marker-still {
+  animation: none;
 }
 /* A picture set down on the board. */
 .ink-pop {
@@ -216,7 +259,8 @@ body {
   animation-timing-function: ease-in-out;
 }
 /* While the lesson is paused the drawing stands still, like Ceeq's voice. */
-[data-board-paused] [class*="ink-"] {
+[data-board-paused] [class*="ink-"],
+[data-board-paused] .marker {
   animation-play-state: paused;
 }
 
@@ -247,11 +291,34 @@ body {
   font-size: 1.1em;
 }
 
-/* The whiteboard: white, with a faint dot grid like squared paper. */
+/* The whiteboard: warm paper with a faint dot grid. */
 .board-dots {
-  background-color: var(--surface);
-  background-image: radial-gradient(circle at 1px 1px, rgb(20 23 51 / 0.08) 1px, transparent 0);
-  background-size: 22px 22px;
+  background-color: var(--paper);
+  background-image: radial-gradient(circle at 1px 1px, var(--paper-dot) 1px, transparent 0);
+  background-size: 24px 24px;
+}
+
+/* The board writes in the student's choice of handwriting or plain type. Figures read --board-font too. */
+.board {
+  --board-font: var(--font-jakarta);
+  font-family: var(--board-font), system-ui, sans-serif;
+}
+.board-hand {
+  --board-font: var(--font-hand);
+  color: #1f2340;
+}
+.board-hand h2,
+.board-hand h3 {
+  letter-spacing: 0;
+}
+/* In handwriting, a label is written beside its line, not set in a box. */
+.board-hand .label-chip {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+.board-hand .katex {
+  font-family: KaTeX_Main, "Times New Roman", serif;
 }
 
 /* Something that has just appeared: an answer shown, a question moved to. */
@@ -269,7 +336,8 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  [class*="ink-"] {
+  [class*="ink-"],
+  .marker {
     animation-delay: 0s !important;
   }
   *,

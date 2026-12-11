@@ -5,7 +5,7 @@ import type { CameraState } from "./useCamera";
 
 const SAYS: Record<Sight, string> = {
   here: "You’re in view",
-  away: "Ceeq can’t see you",
+  away: "Your tutor can’t see you",
   turned: "Face the screen",
 };
 

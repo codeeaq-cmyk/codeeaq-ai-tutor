@@ -16,6 +16,7 @@ import {
 } from "@codeeaq/shared-types";
 import { AccountMenu } from "@/features/auth/AccountMenu";
 import { CARD, Icon, PrimaryButton, ProgressRing, subjectLook, Wordmark } from "@/features/ui";
+import { TutorPicker } from "@/features/tutors/TutorPicker";
 import { classKey, useProfile } from "@/lib/profile";
 import { chapterKey, useAllProgress } from "@/lib/progress";
 import { modulesToRevise } from "@/lib/revise";
@@ -51,7 +52,7 @@ function Learn({ profile }: { profile: StudentProfile }) {
           <Link
             href="/?edit=1"
             className="flex min-h-10 items-center gap-2 rounded-full border border-line bg-surface py-1.5 pr-3.5 pl-3 text-sm font-medium shadow-card transition hover:border-accent/40 hover:bg-accent-soft"
-            aria-label={`${summary}, Ceeq speaks ${languageName(profile.language)}. Change`}
+            aria-label={`${summary}, lessons in ${languageName(profile.language)}. Change`}
           >
             <Icon name="settings" className="h-4 w-4 text-accent" />
             <span className="max-sm:hidden">{summary} <span className="text-muted">· {languageName(profile.language)}</span></span>
@@ -112,6 +113,9 @@ function Subjects({ profile, syllabus, now }: { profile: StudentProfile; syllabu
   // What slipped in practice or a quiz, across every subject: the student's reminder to revise.
   const toRevise = useMemo(() => modulesToRevise(progress, cls, syllabus, now), [progress, cls, syllabus, now]);
   const [subjectId, setSubjectId] = useState(syllabus.subjects[0]?.id);
+  const router = useRouter();
+  // A chapter chosen here is learnt with a tutor the student picks next.
+  const [chosen, setChosen] = useState<{ href: string; title: string } | null>(null);
   const subject = syllabus.subjects.find((s) => s.id === subjectId) ?? syllabus.subjects[0];
 
   // The chapter touched most recently in this class, to pick up where they left off.
@@ -209,6 +213,12 @@ function Subjects({ profile, syllabus, now }: { profile: StudentProfile; syllabu
                   <li key={c.id}>
                     <Link
                       href={`/learn/${subject.id}/${c.id}`}
+                      onClick={(e) => {
+                        // Opening it in a new tab, or the like, skips the choice.
+                        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                        e.preventDefault();
+                        setChosen({ href: `/learn/${subject.id}/${c.id}`, title: c.title });
+                      }}
                       className={`group flex h-full items-center gap-4 p-4 transition duration-200 hover:-translate-y-0.5 hover:border-accent/40 hover:shadow-lift ${CARD}`}
                     >
                       <span
@@ -236,6 +246,15 @@ function Subjects({ profile, syllabus, now }: { profile: StudentProfile; syllabu
           </section>
         ))}
       </div>
+
+      <TutorPicker
+        open={!!chosen}
+        subtitle={chosen ? `Who would you like to learn “${chosen.title}” with?` : undefined}
+        onClose={(tutor) => {
+          setChosen(null);
+          if (tutor && chosen) router.push(chosen.href);
+        }}
+      />
 
       <p className="mt-10 px-1 text-xs text-muted">
         {syllabus.source === "curated" ? "Syllabus" : "Syllabus compiled by AI from official sources — may contain mistakes"}

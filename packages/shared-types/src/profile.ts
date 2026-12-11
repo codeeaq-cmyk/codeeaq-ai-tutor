@@ -1,4 +1,6 @@
-// What the student picks once: board, class, stream and teaching language.
+// What the student picks once: board, class, stream and teaching language, and the tutor they learn with.
+
+import { parseTutorId, type TutorId } from './tutors.js';
 
 export const BOARDS = [
   { id: 'cbse', name: 'CBSE' },
@@ -43,6 +45,8 @@ export interface StudentProfile {
   classLevel: ClassLevel;
   stream?: StreamId;
   language: LanguageId;
+  /** Who teaches them; the default tutor when not chosen. */
+  tutor?: TutorId;
 }
 
 export function needsStream(classLevel: number): boolean {
@@ -69,7 +73,9 @@ export function parseProfile(value: unknown): StudentProfile | null {
   const classLevel = CLASS_LEVELS.find((c) => c === v.classLevel);
   const language = LANGUAGES.find((l) => l.id === v.language)?.id;
   if (!board || !classLevel || !language) return null;
-  if (!needsStream(classLevel)) return { board, classLevel, language };
+  const tutor = parseTutorId(v.tutor);
+  const chosen = tutor ? { tutor } : {};
+  if (!needsStream(classLevel)) return { board, classLevel, language, ...chosen };
   const stream = STREAMS.find((s) => s.id === v.stream)?.id;
-  return stream ? { board, classLevel, stream, language } : null;
+  return stream ? { board, classLevel, stream, language, ...chosen } : null;
 }

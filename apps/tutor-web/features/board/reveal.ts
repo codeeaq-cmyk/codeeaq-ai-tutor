@@ -1,29 +1,28 @@
 import type { CSSProperties } from "react";
 import type { BoardBlock, BoardState } from "@codeeaq/shared-types";
+import { endOf, pieces } from "./writing";
 
 // The board is drawn in front of the student as Ceeq speaks: words are
-// written one after another, pictures pop up, arrows and outlines draw
+// written one after another at the pace of a pen (see writing.ts), pictures pop up, arrows and outlines draw
 // themselves. Every piece has a moment at which it starts to appear, counted
 // in milliseconds from when its block was put on the board. The drawing itself
 // is done by the ink-… classes in globals.css, which read that moment from the
 // `--at` property set here.
 
-/** From one written word to the next. */
-export const WORD_MS = 55;
 /** From one panel, step, label, table row or diagram shape to the next. */
 export const PANEL_MS = 1000;
 export const STEP_MS = 850;
 export const LABEL_MS = 650;
 export const ROW_MS = 280;
 export const SHAPE_MS = 170;
+/** From one answer of a choice to the next. */
+export const CHOICE_MS = 220;
 
 /** The style that starts a piece `ms` after its block arrived. */
 export const startAt = (ms: number) => ({ "--at": Math.round(ms) }) as CSSProperties;
 
-export const countWords = (text: string) => text.trim().split(/\s+/).filter(Boolean).length;
-
-/** How long a piece of text takes to be written. */
-export const writeMs = (text: string) => countWords(text) * WORD_MS + 250;
+/** How long a piece of text takes to be written, and the pause after it. */
+export const writeMs = (text: string) => endOf(pieces(text)) + 250;
 
 /**
  * How long a block takes to draw. The next block of the same update starts
@@ -39,7 +38,7 @@ export function drawMs(block: BoardBlock, kept = 0): number {
     case "math":
       return 700;
     case "list":
-      return block.items.slice(kept).reduce((total, item) => total + writeMs(item), 0);
+      return block.items.slice(kept).reduce((total, item) => total + writeMs(item), block.title && !kept ? 250 : 0);
     case "notes":
       return block.points.slice(kept).reduce((total, point) => total + writeMs(point), kept ? 0 : 250);
     case "callout":
@@ -57,6 +56,8 @@ export function drawMs(block: BoardBlock, kept = 0): number {
       return block.steps.length * STEP_MS + (block.loop ? 600 : 0);
     case "labelled":
       return 600 + block.labels.length * LABEL_MS;
+    case "choice":
+      return (block.text ? writeMs(block.text) : 0) + block.options.length * CHOICE_MS + 300;
   }
 }
 

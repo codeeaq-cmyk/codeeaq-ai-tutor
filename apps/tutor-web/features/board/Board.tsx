@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import type { BoardBlock, BoardState, CalloutTone } from "@codeeaq/shared-types";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { BoardBlock, BoardBlockKind, BoardState, CalloutTone } from "@codeeaq/shared-types";
 import { Diagram, Graph, NumberLine } from "./Figures";
 import { MathBlock, MathText } from "./MathText";
-import { drawTimes, ROW_MS, startAt, writeMs } from "./reveal";
+import { CHOICE_MS, drawTimes, ROW_MS, startAt, writeMs } from "./reveal";
 import { Flow, Labelled, Panels } from "./Scenes";
 
 const CALLOUT: Record<CalloutTone, { label: string; className: string }> = {
@@ -15,6 +15,11 @@ const CALLOUT: Record<CalloutTone, { label: string; className: string }> = {
   question: { label: "Your turn", className: "border-accent bg-accent-soft" },
 };
 
+/** What is written goes down the left of a wide board; what is drawn, down the right. */
+const DRAWN: ReadonlySet<BoardBlockKind> = new Set(["table", "number_line", "graph", "diagram", "panels", "flow", "labelled"]);
+
+const LETTERS = ["A", "B", "C", "D"];
+
 /**
  * When each line of a block that grows a line at a time is written. Lines that
  * were on the board already (the first `kept`) have no moment: they stand as
@@ -24,18 +29,74 @@ function lineTimes(lines: string[], kept: number, at: number): (number | undefin
   return lines.map((_, i) => (i < kept ? undefined : lines.slice(kept, i).reduce((t, line) => t + writeMs(line), at)));
 }
 
+/** A heading, with a line drawn under it once it is written. */
+function Heading({ text, at }: { text: string; at: number }) {
+  return (
+    <h2 className="relative inline-block pb-2 text-2xl leading-tight font-bold sm:text-[1.7rem]">
+      <MathText text={text} at={at} />
+      <svg viewBox="0 0 200 8" preserveAspectRatio="none" className="absolute bottom-0 left-0 h-2 w-full text-accent/70" aria-hidden>
+        <path d="M2 5 Q 50 1.5 100 4.5 T 198 3.5" fill="none" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" pathLength={1} className="ink-draw" style={startAt(at + writeMs(text) - 150)} />
+      </svg>
+    </h2>
+  );
+}
+
+/** A question Ceeq is asking, with answers the student can tap instead of saying one. */
+function Choice({ block, at, onAnswer }: { block: Extract<BoardBlock, { kind: "choice" }>; at: number; onAnswer?: (answer: string) => void }) {
+  const [picked, setPicked] = useState<number | null>(null);
+  const from = block.text ? at + writeMs(block.text) : at;
+  return (
+    <div>
+      {block.text && (
+        <p className="text-lg leading-relaxed font-bold sm:text-xl">
+          <MathText text={block.text} at={at} />
+        </p>
+      )}
+      <div className="mt-3 flex flex-wrap gap-2.5" role="group" aria-label="Answers">
+        {block.options.map((option, i) => {
+          const chosen = picked === i;
+          return (
+            <button
+              key={i}
+              type="button"
+              disabled={!onAnswer || picked !== null}
+              aria-pressed={chosen}
+              onClick={() => {
+                setPicked(i);
+                onAnswer?.(option);
+              }}
+              className={`ink-rise inline-flex min-h-12 items-center gap-2.5 rounded-full border-2 bg-surface py-2 pr-5 pl-2 text-left text-base font-semibold shadow-card transition duration-200 sm:text-lg ${
+                chosen
+                  ? "border-accent bg-accent-soft text-accent"
+                  : picked !== null
+                    ? "border-line opacity-50"
+                    : "border-line enabled:hover:-translate-y-0.5 enabled:hover:border-accent enabled:hover:shadow-lift enabled:active:scale-[0.98]"
+              }`}
+              style={startAt(from + i * CHOICE_MS)}
+            >
+              <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-full text-sm font-bold ${chosen ? "bg-accent text-accent-fg" : "bg-surface-2 text-muted"}`}>
+                {LETTERS[i]}
+              </span>
+              <MathText text={option} />
+            </button>
+          );
+        })}
+      </div>
+      <p className="mt-2 text-sm text-muted" aria-live="polite">
+        {picked !== null ? "Answer sent." : onAnswer ? "Tap an answer, or say it." : null}
+      </p>
+    </div>
+  );
+}
+
 /** One block, drawn from the moment `at` (see reveal.ts). `kept` is how many of its lines were there already. */
-function Block({ block, at, kept }: { block: BoardBlock; at: number; kept: number }) {
+function Block({ block, at, kept, onAnswer }: { block: BoardBlock; at: number; kept: number; onAnswer?: (answer: string) => void }) {
   switch (block.kind) {
     case "heading":
-      return (
-        <h2 className="text-xl font-semibold tracking-tight sm:text-2xl">
-          <MathText text={block.text} at={at} />
-        </h2>
-      );
+      return <Heading text={block.text} at={at} />;
     case "text":
       return (
-        <p className="text-base leading-relaxed sm:text-lg">
+        <p className="text-lg leading-relaxed sm:text-xl">
           <MathText text={block.text} at={at} />
         </p>
       );
@@ -44,9 +105,9 @@ function Block({ block, at, kept }: { block: BoardBlock; at: number; kept: numbe
     case "list": {
       const Tag = block.ordered ? "ol" : "ul";
       // Each item is written when the one before it is done; its bullet comes with its first word.
-      const starts = lineTimes(block.items, kept, at);
-      return (
-        <Tag className={`space-y-1.5 pl-6 text-base leading-relaxed sm:text-lg ${block.ordered ? "list-decimal" : "list-disc"} marker:text-muted`}>
+      const starts = lineTimes(block.items, kept, block.title && !kept ? at + 250 : at);
+      const list = (
+        <Tag className={`space-y-1.5 pl-7 text-lg leading-relaxed sm:text-xl ${block.ordered ? "list-decimal" : "list-disc"} marker:text-accent`}>
           {block.items.map((item, i) => (
             <li key={i} className={starts[i] === undefined ? undefined : "ink-fade"} style={starts[i] === undefined ? undefined : startAt(starts[i])}>
               <MathText text={item} at={starts[i]} />
@@ -54,22 +115,29 @@ function Block({ block, at, kept }: { block: BoardBlock; at: number; kept: numbe
           ))}
         </Tag>
       );
+      return block.title ? (
+        <div>
+          <div className={`mb-1.5 text-lg font-bold sm:text-xl ${kept ? "" : "ink-fade"}`} style={kept ? undefined : startAt(at)}>
+            <MathText text={block.title} />:
+          </div>
+          {list}
+        </div>
+      ) : (
+        list
+      );
     }
     case "notes": {
-      // The card comes up once, with its first line; after that only the lines that are added are written.
+      // The title comes once, with the first line; after that only the lines that are added are written.
       const starts = lineTimes(block.points, kept, kept ? at : at + 250);
       return (
-        <div className={`rounded-xl border border-line bg-surface-2 px-4 py-3 ${kept ? "" : "ink-rise"}`} style={kept ? undefined : startAt(at)}>
-          <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5" aria-hidden>
-              <path d="M12 20h9M16.5 3.5a2.12 2.12 0 013 3L7 19l-4 1 1-4z" />
-            </svg>
-            {block.title ?? "Notes"}
+        <div>
+          <div className={`mb-1.5 text-lg font-bold sm:text-xl ${kept ? "" : "ink-fade"}`} style={kept ? undefined : startAt(at)}>
+            {block.title ?? "Notes"}:
           </div>
-          <ul className="space-y-1.5 text-base leading-snug sm:text-lg">
+          <ul className="space-y-1.5 text-lg leading-snug sm:text-xl">
             {block.points.map((point, i) => (
-              <li key={i} className={`flex gap-2.5 ${starts[i] === undefined ? "" : "ink-fade"}`} style={starts[i] === undefined ? undefined : startAt(starts[i])}>
-                <span className="mt-[0.55em] h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden />
+              <li key={i} className={`flex gap-3 ${starts[i] === undefined ? "" : "ink-fade"}`} style={starts[i] === undefined ? undefined : startAt(starts[i])}>
+                <span className="mt-[0.6em] h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden />
                 <span className="min-w-0">
                   <MathText text={point} at={starts[i]} />
                 </span>
@@ -82,22 +150,20 @@ function Block({ block, at, kept }: { block: BoardBlock; at: number; kept: numbe
     case "callout": {
       const style = CALLOUT[block.tone];
       return (
-        <div className={`ink-rise rounded-xl border-l-4 px-4 py-3 ${style.className}`} style={startAt(at)}>
-          <div className="mb-0.5 text-xs font-semibold uppercase tracking-wider text-muted">{style.label}</div>
-          <div className="leading-relaxed">
-            <MathText text={block.text} at={at + 250} />
-          </div>
+        <div className={`ink-rise rounded-r-2xl border-l-4 px-4 py-3 text-lg leading-relaxed sm:text-xl ${style.className}`} style={startAt(at)}>
+          <span className="font-bold">{style.label}: </span>
+          <MathText text={block.text} at={at + 250} />
         </div>
       );
     }
     case "table":
       return (
-        <div className="ink-rise overflow-x-auto rounded-xl border border-line" style={startAt(at)}>
-          <table className="w-full text-left text-sm sm:text-base">
+        <div className="ink-rise overflow-x-auto rounded-xl border border-line bg-surface shadow-card" style={startAt(at)}>
+          <table className="w-full text-left text-base sm:text-lg">
             <thead className="bg-surface-2">
               <tr>
                 {block.headers.map((h, i) => (
-                  <th key={i} className="px-3 py-2 font-semibold">
+                  <th key={i} className="px-3 py-2 font-bold">
                     <MathText text={h} />
                   </th>
                 ))}
@@ -130,6 +196,8 @@ function Block({ block, at, kept }: { block: BoardBlock; at: number; kept: numbe
       return <Flow block={block} at={at} />;
     case "labelled":
       return <Labelled block={block} at={at} />;
+    case "choice":
+      return <Choice block={block} at={at} onAnswer={onAnswer} />;
   }
 }
 
@@ -138,55 +206,115 @@ function Block({ block, at, kept }: { block: BoardBlock; at: number; kept: numbe
  * there: the board is redrawn whenever anything on it changes, and what has
  * already been drawn must not start again.
  */
-function Drawn({ block, at, kept }: { block: BoardBlock; at: number; kept: number }) {
+function Drawn({ block, at, kept, onAnswer }: { block: BoardBlock; at: number; kept: number; onAnswer?: (answer: string) => void }) {
   const [start] = useState(at);
-  return <Block block={block} at={start} kept={kept} />;
+  return <Block block={block} at={start} kept={kept} onAnswer={onAnswer} />;
+}
+
+/** How many columns the board has room for, at its zoom. */
+function useColumns(zoom: number) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const room = width / zoom;
+  return { ref, columns: room >= 1180 ? 3 : room >= 760 ? 2 : 1 };
 }
 
 /**
- * The whiteboard. Blocks are drawn one after another as they arrive; while the
- * lesson is `paused` the drawing stands still with Ceeq's voice.
+ * The whiteboard. Blocks are written and drawn one after another as they
+ * arrive; while the lesson is `paused` the drawing stands still with Ceeq's
+ * voice. On a wide board what is written goes down the left and what is drawn
+ * down the right, with the lesson's path (`agenda`) beside them. `hand` writes
+ * it in handwriting. `onAnswer`, while the student can answer, takes a tapped
+ * answer to a question on the board.
  */
-export function Board({ board, empty, paused = false }: { board: BoardState; empty: React.ReactNode; paused?: boolean }) {
-  const endRef = useRef<HTMLDivElement>(null);
+export function Board({
+  board,
+  empty,
+  paused = false,
+  hand = true,
+  zoom = 1,
+  agenda,
+  onAnswer,
+}: {
+  board: BoardState;
+  empty: ReactNode;
+  paused?: boolean;
+  hand?: boolean;
+  zoom?: number;
+  agenda?: ReactNode;
+  onAnswer?: (answer: string) => void;
+}) {
+  const { ref, columns } = useColumns(zoom);
   const lastId = board.blocks.at(-1)?.id;
 
   // Follow the newest writing, or the block Ceeq is pointing at.
   useEffect(() => {
-    const target = board.highlight ? document.getElementById(`block-${board.highlight}`) : endRef.current;
+    const target = board.highlight ? document.getElementById(`block-${board.highlight}`) : lastId ? document.getElementById(`block-${lastId}`) : null;
     target?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [lastId, board.blocks.length, board.highlight]);
 
-  if (!board.blocks.length) {
-    return (
-      <div className="flex h-full flex-col items-center justify-center gap-4 p-8 text-center">
-        <span className="grid h-16 w-16 place-items-center rounded-2xl bg-surface text-accent shadow-lift ring-1 ring-line" aria-hidden>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className="h-7 w-7">
-            <path d="M12 20h9" />
-            <path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z" />
-          </svg>
-        </span>
-        <p className="max-w-sm text-lg text-muted">{empty}</p>
-      </div>
-    );
-  }
-
   const times = drawTimes(board);
+  const order = new Map(board.blocks.map((b, i) => [b.id, i]));
+  const place = (block: BoardBlock) => (
+    <div
+      // A block that is replaced gets a new key, and so is drawn afresh.
+      key={`${block.id}:${board.born?.[block.id] ?? 0}`}
+      id={`block-${block.id}`}
+      style={columns === 1 ? { order: order.get(block.id) } : undefined}
+      className={`@container scroll-m-24 rounded-2xl transition duration-300 ${
+        board.highlight === block.id ? "bg-[rgb(186_226_255/0.3)] shadow-[0_0_0_3px_rgb(96_178_250/0.55)]" : ""
+      } ${block.kind === "heading" ? "" : "px-1.5 py-0.5"}`}
+    >
+      <Drawn block={block} at={times[block.id] ?? 0} kept={board.kept?.[block.id] ?? 0} onAnswer={onAnswer} />
+    </div>
+  );
+
+  const written = board.blocks.filter((b) => !DRAWN.has(b.kind));
+  const drawn = board.blocks.filter((b) => DRAWN.has(b.kind));
+  const path = agenda && <div className="ink-fade">{agenda}</div>;
+
   return (
-    <div className="mx-auto flex max-w-3xl flex-col gap-5 px-5 py-6 sm:px-8 sm:py-8" data-board-paused={paused || undefined}>
-      {board.blocks.map((block) => (
-        <div
-          // A block that is replaced gets a new key, and so is drawn afresh.
-          key={`${block.id}:${board.born?.[block.id] ?? 0}`}
-          id={`block-${block.id}`}
-          className={`rounded-xl transition-shadow duration-300 ${
-            board.highlight === block.id ? "shadow-[0_0_0_2px_var(--accent),0_0_0_8px_var(--accent-soft)]" : ""
-          } ${block.kind === "heading" ? "" : "px-1"}`}
-        >
-          <Drawn block={block} at={times[block.id] ?? 0} kept={board.kept?.[block.id] ?? 0} />
-        </div>
-      ))}
-      <div ref={endRef} />
+    <div ref={ref} className={`board h-full ${hand ? "board-hand" : ""}`} data-board-paused={paused || undefined}>
+      <div className="h-full" style={{ zoom }}>
+        {!board.blocks.length ? (
+          <div className="flex h-full flex-col items-center justify-center gap-4 p-8 text-center">
+            <span className="grid h-16 w-16 place-items-center rounded-2xl bg-surface text-accent shadow-lift ring-1 ring-line" aria-hidden>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className="h-7 w-7">
+                <path d="M12 20h9" />
+                <path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z" />
+              </svg>
+            </span>
+            <div className="max-w-sm text-xl text-muted">{empty}</div>
+          </div>
+        ) : (
+          // The same two columns at every width, so that a block is never put on the board twice
+          // (and drawn again from the start) when the width changes: on a narrow board they
+          // step aside and the blocks go down it in the order they came.
+          <div
+            className={
+              columns === 1
+                ? "mx-auto flex max-w-3xl flex-col gap-6 px-5 py-6 sm:px-8 sm:py-8"
+                : `mx-auto grid max-w-384 items-start gap-x-12 px-8 py-8 xl:px-12 ${
+                    columns === 3 ? "grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)_15rem]" : "grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]"
+                  }`
+            }
+          >
+            <div className={columns === 1 ? "contents" : "flex min-w-0 flex-col gap-6"}>{written.map(place)}</div>
+            <div className={columns === 1 ? "contents" : "flex min-w-0 flex-col gap-8"}>
+              {columns === 2 && path}
+              {drawn.map(place)}
+            </div>
+            {columns === 3 && <div className="sticky top-6">{path}</div>}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

@@ -9,3 +9,4 @@ export * from './board.js';
 export * from './lesson.js';
 export * from './revision.js';
 export * from './questions.js';
+export * from './tutors.js';

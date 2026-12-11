@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { tutorFor, type Tutor } from "@codeeaq/shared-types";
+import { TUTOR_TINT, TutorFace } from "@/features/tutors/TutorFace";
 import { LOGO_SRC } from "@/lib/brand";
 import type { VoiceActivity } from "./useCeeqVoice";
 
@@ -11,18 +13,21 @@ const LABEL: Record<VoiceActivity, string> = {
   speaking: "Speaking",
 };
 
-/** Ceeq's presence: her logo in an orb that breathes, listens and moves with her voice in real time. */
+/** The tutor's presence: their face in an orb that breathes, listens and moves with their voice in real time. */
 export function CeeqOrb({
   activity,
   getLevel,
   size = 56,
   showLabel = true,
+  tutor = tutorFor(undefined),
 }: {
   activity: VoiceActivity;
   getLevel: () => number;
   size?: number;
   showLabel?: boolean;
+  tutor?: Tutor;
 }) {
+  const face = TUTOR_TINT[tutor.id] && tutor.id !== "ceeq";
   const coreRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -60,19 +65,23 @@ export function CeeqOrb({
           className="absolute inset-0 overflow-hidden rounded-full transition-transform duration-75"
           style={{
             // Seen until the logo has loaded, and through any clear parts of it.
-            background: "radial-gradient(circle at 35% 30%, color-mix(in oklab, var(--accent) 55%, white), var(--accent) 70%)",
+            background: face ? TUTOR_TINT[tutor.id] : "radial-gradient(circle at 35% 30%, color-mix(in oklab, var(--accent) 55%, white), var(--accent) 70%)",
             transform: "scale(calc(1 + var(--level, 0) * 0.28))",
             boxShadow: "0 6px 24px -6px var(--accent)",
             animation: activity === "idle" ? "breathe 3.2s ease-in-out infinite" : undefined,
           }}
         >
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={LOGO_SRC} alt="" className="h-full w-full object-cover" />
+          {face ? (
+            <TutorFace tutor={tutor} size={size} />
+          ) : (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={LOGO_SRC} alt="" className="h-full w-full object-cover" />
+          )}
         </div>
       </div>
       {showLabel && (
         <div className="leading-tight">
-          <div className="font-semibold">Ceeq</div>
+          <div className="font-semibold">{tutor.name}</div>
           <div className="text-sm text-muted" aria-live="polite">{LABEL[activity]}</div>
         </div>
       )}

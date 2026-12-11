@@ -26,25 +26,25 @@ const PANEL_COLORS: BoardColor[] = ["blue", "green", "amber", "red"];
 export function Panels({ block, at }: { block: Extract<BoardBlock, { kind: "panels" }>; at: number }) {
   const count = block.panels.length;
   // A panel on its own keeps the width it would have beside another.
-  const columns = count === 1 ? "mx-auto max-w-xs grid-cols-1" : count === 2 ? "grid-cols-2" : count === 3 ? "grid-cols-3" : "grid-cols-2 sm:grid-cols-4";
+  const columns = count === 1 ? "mx-auto max-w-xs grid-cols-1" : count === 2 ? "grid-cols-2" : count === 3 ? "grid-cols-3" : "grid-cols-2 @xl:grid-cols-4";
   return (
-    <div className={`grid gap-2 sm:gap-3 ${columns}`}>
+    <div className={`grid gap-2 @md:gap-3 ${columns}`}>
       {block.panels.map((panel, i) => {
         const t = at + i * PANEL_MS;
         const color = `var(--ink-${panel.color ?? PANEL_COLORS[i % PANEL_COLORS.length]})`;
         return (
           <section
             key={i}
-            className="ink-rise flex min-w-0 flex-col overflow-hidden rounded-2xl border bg-surface-2"
+            className="ink-rise flex min-w-0 flex-col overflow-hidden rounded-2xl border bg-surface shadow-card"
             style={{ ...startAt(t), borderColor: `color-mix(in oklab, ${color} 40%, var(--line))` }}
           >
-            <h3 className="px-2 py-2 text-center text-[13px] font-semibold leading-tight sm:text-base" style={{ background: `color-mix(in oklab, ${color} 16%, transparent)`, color }}>
+            <h3 className="px-2 py-2 text-center text-sm leading-tight font-bold @md:text-lg" style={{ background: `color-mix(in oklab, ${color} 16%, transparent)`, color }}>
               <MathText text={panel.title} at={t + 150} />
             </h3>
-            <div className="flex flex-1 flex-col items-center gap-2 px-2 pb-3 pt-3 text-center sm:px-3 sm:pb-4">
-              {panel.picture && <Picture picture={panel.picture} size="clamp(36px, 9vw, 60px)" at={t + 300} />}
+            <div className="flex flex-1 flex-col items-center gap-2 px-2 pb-3 pt-3 text-center @md:px-3 @md:pb-4">
+              {panel.picture && <Picture picture={panel.picture} size="clamp(36px, 12cqw, 60px)" at={t + 300} />}
               {panel.text && (
-                <p className="text-xs leading-snug sm:text-[15px]">
+                <p className="text-sm leading-snug @md:text-base">
                   <MathText text={panel.text} at={t + 500} />
                 </p>
               )}
@@ -88,11 +88,11 @@ function Stroke({ at, head, from }: { at: number; head: "left" | "right" | null;
 function StepName({ step, at, boxed, className = "" }: { step: FlowStep; at: number; boxed: boolean; className?: string }) {
   return (
     <div className={`min-w-0 ${className}`}>
-      <div className={`text-[13px] font-semibold leading-tight sm:text-base ${boxed ? "inline-block rounded-xl border border-line bg-surface-2 px-2.5 py-2" : ""}`}>
+      <div className={`text-sm leading-tight font-bold @lg:text-lg ${boxed ? "inline-block rounded-xl border border-line bg-surface px-3 py-2 shadow-card" : ""}`}>
         <MathText text={step.label} at={at} />
       </div>
       {step.note && (
-        <div className="mt-1 text-xs leading-snug text-muted sm:text-sm">
+        <div className="mt-1 text-xs leading-snug text-muted @lg:text-base">
           <MathText text={step.note} at={at + 150} />
         </div>
       )}
@@ -105,7 +105,7 @@ function AcrossArrow({ at, label, level }: { at: number; label?: string; level: 
   return (
     // `level` is how far down the steps' middle is: the line is drawn there, under its 16px of writing.
     <div className="mx-1 flex min-w-10 shrink-0 flex-col text-muted" style={{ marginTop: level - 21 }} aria-hidden>
-      <span className="ink-fade h-4 whitespace-nowrap px-1 text-center text-[11px] leading-4" style={startAt(at + 150)}>
+      <span className="ink-fade h-4 whitespace-nowrap px-1 text-center text-xs leading-4" style={startAt(at + 150)}>
         {label}
       </span>
       <span className="flex h-2.5 items-center">
@@ -123,7 +123,7 @@ function DownArrow({ at, label, inset }: { at: number; label?: string; inset: nu
         <span className="ink-grow-y h-4 w-0.5 origin-top rounded bg-current" style={startAt(at)} />
         <Head dir="down" at={at + 260} />
       </span>
-      <span className="ink-fade text-[11px]" style={startAt(at + 150)}>
+      <span className="ink-fade text-xs" style={startAt(at + 150)}>
         {label}
       </span>
     </div>
@@ -150,7 +150,7 @@ function Return({ at, label, count, beside = false }: { at: number; label?: stri
         <Head dir="up" at={at + 600} />
       </span>
       {label && (
-        <span className="ink-fade absolute bottom-0 left-1/2 -translate-x-1/2 translate-y-1/2 whitespace-nowrap bg-surface px-2 text-[11px]" style={startAt(at + 350)}>
+        <span className="ink-fade absolute bottom-0 left-1/2 -translate-x-1/2 translate-y-1/2 whitespace-nowrap bg-paper px-2 text-xs" style={startAt(at + 350)}>
           {label}
         </span>
       )}
@@ -158,8 +158,17 @@ function Return({ at, label, count, beside = false }: { at: number; label?: stri
   );
 }
 
+/** How wide the column must be for a flow of so many steps to run across it: [across, down]. */
+const ACROSS: Record<number, [string, string]> = {
+  2: ["hidden @xs:block", "@xs:hidden"],
+  3: ["hidden @sm:block", "@sm:hidden"],
+  4: ["hidden @lg:block", "@lg:hidden"],
+};
+const ACROSS_WIDE: [string, string] = ["hidden @2xl:block", "@2xl:hidden"];
+
 export function Flow({ block, at }: { block: Extract<BoardBlock, { kind: "flow" }>; at: number }) {
   const { steps, loop } = block;
+  const [across, down] = ACROSS[steps.length] ?? ACROSS_WIDE;
   const pictured = steps.some((s) => s.picture);
   const size = steps.length > 4 ? 40 : 48;
   const end = at + steps.length * STEP_MS;
@@ -167,7 +176,7 @@ export function Flow({ block, at }: { block: Extract<BoardBlock, { kind: "flow" 
   return (
     <figure className="flex flex-col items-center gap-2">
       {/* Across the board where there is room for it… */}
-      <div className="hidden w-full sm:block">
+      <div className={`w-full ${across}`}>
         <div className="flex items-start justify-center">
           {steps.map((step, i) => {
             const t = at + i * STEP_MS;
@@ -185,7 +194,7 @@ export function Flow({ block, at }: { block: Extract<BoardBlock, { kind: "flow" 
         {loop && <Return at={end} label={back} count={steps.length} />}
       </div>
       {/* …and down it on a phone. */}
-      <div className={`relative flex flex-col items-start sm:hidden ${loop ? "pl-8" : ""}`}>
+      <div className={`relative flex flex-col items-start ${down} ${loop ? "pl-8" : ""}`}>
         {steps.map((step, i) => {
           const t = at + i * STEP_MS;
           return (
@@ -201,12 +210,12 @@ export function Flow({ block, at }: { block: Extract<BoardBlock, { kind: "flow" 
         {loop && <Return at={end} count={steps.length} beside />}
       </div>
       {back && (
-        <div className="ink-fade text-[11px] text-muted sm:hidden" style={startAt(end + 400)}>
+        <div className={`ink-fade text-xs text-muted ${down}`} style={startAt(end + 400)}>
           ↺ {back}
         </div>
       )}
       {block.caption && (
-        <figcaption className={`ink-fade text-sm text-muted ${loop ? "sm:mt-2" : ""}`} style={startAt(end + (loop ? 600 : 0))}>
+        <figcaption className={`ink-fade text-sm text-muted ${loop ? "mt-2" : ""}`} style={startAt(end + (loop ? 600 : 0))}>
           {block.caption}
         </figcaption>
       )}
@@ -222,15 +231,15 @@ function LabelRow({ label, at }: { label: PictureLabel; at: number }) {
   // The line starts where the arrow starts; a plain line starts at its label.
   const from = head === "right" ? "left" : head === "left" ? "right" : left ? "left" : "right";
   const chip = (
-    <span className="ink-rise flex min-w-0 items-center gap-1 rounded-xl border border-line bg-surface-2 px-1.5 py-1.5 text-xs font-medium leading-tight sm:gap-1.5 sm:px-3 sm:text-[15px]" style={startAt(at)}>
-      {label.picture && <Picture picture={label.picture} size="clamp(16px, 4.4vw, 20px)" at={at + 80} />}
-      <span className="min-w-0 wrap-anywhere">
+    <span className="label-chip ink-rise flex min-w-0 items-center gap-1 rounded-xl border border-line bg-surface px-1.5 py-1.5 text-sm leading-tight font-semibold shadow-card @md:gap-1.5 @md:px-2 @md:text-base @2xl:px-3 @2xl:text-lg" style={startAt(at)}>
+      {label.picture && <Picture picture={label.picture} size="clamp(16px, 4.4cqw, 22px)" at={at + 80} />}
+      <span className="min-w-0 wrap-break-word">
         <MathText text={label.text} at={at + 120} />
       </span>
     </span>
   );
   const link = (
-    <span className="flex w-4 shrink-0 text-muted sm:w-10" aria-hidden>
+    <span className="flex w-4 shrink-0 text-muted @md:w-6 @2xl:w-10" aria-hidden>
       <Stroke at={at + 250} head={head} from={from} />
     </span>
   );
@@ -249,16 +258,16 @@ export function Labelled({ block, at }: { block: Extract<BoardBlock, { kind: "la
   const order = [...left, ...right];
   const when = (label: PictureLabel) => at + 600 + order.indexOf(label) * LABEL_MS;
   return (
-    <figure className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-x-1 sm:gap-x-2">
+    <figure className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-x-1 @md:gap-x-2">
       <div className="flex flex-col gap-3">
         {left.map((label, i) => (
           <LabelRow key={i} label={label} at={when(label)} />
         ))}
       </div>
-      <div className="ink-rise flex max-w-36 flex-col items-center px-1 text-center sm:max-w-48" style={startAt(at)}>
-        {block.picture && <Picture picture={block.picture} size="clamp(56px, 14vw, 96px)" at={at + 100} />}
+      <div className="ink-rise flex max-w-28 flex-col items-center px-1 text-center @md:max-w-36 @2xl:max-w-48" style={startAt(at)}>
+        {block.picture && <Picture picture={block.picture} size="clamp(56px, 18cqw, 96px)" at={at + 100} />}
         {block.title && (
-          <div className={block.picture ? "mt-1.5 text-sm font-semibold leading-tight sm:text-base" : "rounded-2xl border-2 border-accent bg-accent-soft px-3 py-3 text-base font-semibold leading-tight sm:px-4 sm:text-lg"}>
+          <div className={block.picture ? "mt-1.5 text-sm leading-tight font-bold @md:text-lg" : "rounded-2xl border-2 border-accent bg-accent-soft px-3 py-3 text-base font-semibold leading-tight @md:px-4 @md:text-lg"}>
             <MathText text={block.title} at={at + 250} />
           </div>
         )}

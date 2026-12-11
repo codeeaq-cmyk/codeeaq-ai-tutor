@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { CARD, Icon } from "@/features/ui";
 import { dayLabel, reasonFor, type ModuleToRevise } from "@/lib/revise";
+import { useTutor } from "@/lib/tutor";
 
 /** How many modules are listed before the rest is folded away. */
 const SHOWN = 3;
@@ -14,6 +15,7 @@ const SHOWN = 3;
  * Ceeq. Topics already revised wait here for their check on a later day.
  */
 export function ToRevise({ modules, now }: { modules: ModuleToRevise[]; now: number }) {
+  const tutor = useTutor();
   const [all, setAll] = useState(false);
   const due = modules.filter((m) => m.due.length);
   const waiting = modules.flatMap((m) => m.later);
@@ -47,7 +49,7 @@ export function ToRevise({ modules, now }: { modules: ModuleToRevise[]; now: num
           <h2 className="font-bold">
             To revise <span className="font-medium text-muted">· {topics === 1 ? "1 topic" : `${topics} topics`}</span>
           </h2>
-          <p className="mt-0.5 text-sm text-muted">These slipped in practice or a quiz. Ceeq will teach them again and check you’ve got them.</p>
+          <p className="mt-0.5 text-sm text-muted">These slipped in practice or a quiz. {tutor.name} will teach them again and check you’ve got them.</p>
         </div>
       </div>
       <ul>

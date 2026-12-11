@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { QUIZ_PASS_SHARE, type QuizAnswer, type QuizQuestion } from "@codeeaq/shared-types";
 import { MathText } from "@/features/board/MathText";
 import { Icon, PrimaryButton, ProgressRing } from "@/features/ui";
+import { useTutor } from "@/lib/tutor";
 
 export interface QuizResult {
   score: number;
@@ -38,6 +39,7 @@ type Phase =
 const LETTERS = ["A", "B", "C", "D"];
 
 export function QuizView({ moduleTitle, load, onFinished, onActivity, onRevisitLesson, next, revise }: Props) {
+  const tutor = useTutor();
   const [phase, setPhase] = useState<Phase>({ name: "loading" });
   const loadRef = useRef(load);
   const finishedRef = useRef(onFinished);
@@ -188,7 +190,7 @@ export function QuizView({ moduleTitle, load, onFinished, onActivity, onRevisitL
               <span className="block font-semibold">
                 {revise.count === 1 ? "1 topic to go over" : `${revise.count} topics to go over`}
               </span>
-              <span className="block text-sm text-muted">Ceeq will teach {revise.count === 1 ? "it" : "them"} again and check you’ve got {revise.count === 1 ? "it" : "them"}.</span>
+              <span className="block text-sm text-muted">{tutor.name} will teach {revise.count === 1 ? "it" : "them"} again and check you’ve got {revise.count === 1 ? "it" : "them"}.</span>
             </span>
             <span className="shrink-0 text-sm font-medium text-accent">Revise now</span>
             <Icon name="chevron" className="h-4 w-4 shrink-0 text-muted" />

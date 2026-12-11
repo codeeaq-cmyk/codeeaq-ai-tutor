@@ -121,7 +121,8 @@ export type IconName =
   | "bulb"
   | "logout"
   | "settings"
-  | "lock";
+  | "lock"
+  | "minus";
 
 export function Icon({ name, className = "h-5 w-5" }: { name: IconName; className?: string }) {
   const paths: Record<IconName, ReactNode> = {
@@ -161,6 +162,7 @@ export function Icon({ name, className = "h-5 w-5" }: { name: IconName; classNam
     ),
     close: <path d="M18 6L6 18M6 6l12 12" />,
     plus: <path d="M12 5v14M5 12h14" />,
+    minus: <path d="M5 12h14" />,
     eye: (
       <>
         <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />

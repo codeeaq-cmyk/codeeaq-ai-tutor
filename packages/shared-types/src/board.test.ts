@@ -10,6 +10,7 @@ import {
   type ChapterProgress,
 } from './lesson.js';
 import { parseProfile } from './profile.js';
+import { DEFAULT_TUTOR, TUTORS, tutorFor } from './tutors.js';
 
 describe('validateBoardUpdate', () => {
   it('keeps valid blocks and reports invalid ones', () => {
@@ -25,6 +26,34 @@ describe('validateBoardUpdate', () => {
     expect(update.clear).toBe(true);
     expect(update.add?.map((b) => b.id)).toEqual(['h1', 'm1']);
     expect(errors).toHaveLength(2);
+  });
+
+  it('takes a choice of two to four different answers, under the names models use for it', () => {
+    const { update, errors } = validateBoardUpdate({
+      add: [
+        { kind: 'choice', id: 'q1', text: 'Where does the carbon come from?', options: ['Carbon dioxide', 'The soil', 'Carbon dioxide', 'Water'] },
+        { kind: 'mcq', id: 'q2', question: 'Which is a conductor?', choices: ['Copper', 'Rubber'] },
+        { kind: 'choice', id: 'q3', options: ['Only one'] },
+      ],
+    });
+    expect(update.add).toEqual([
+      { kind: 'choice', id: 'q1', text: 'Where does the carbon come from?', options: ['Carbon dioxide', 'The soil', 'Water'] },
+      { kind: 'choice', id: 'q2', text: 'Which is a conductor?', options: ['Copper', 'Rubber'] },
+    ]);
+    expect(errors).toHaveLength(1);
+  });
+
+  it('keeps the title of a list, and writes a quote the model escaped as a plain quote', () => {
+    const { update } = validateBoardUpdate({
+      add: [
+        { kind: 'list', id: 'ex', title: 'Example problem', items: ['$Q = 10$ C', '$t = 5$ s'], ordered: true },
+        { kind: 'notes', id: 'n', points: ["V equals I R for Ohm\\'s law.", 'He said \\"stop\\".'] },
+      ],
+    });
+    expect(update.add).toEqual([
+      { kind: 'list', id: 'ex', title: 'Example problem', items: ['$Q = 10$ C', '$t = 5$ s'], ordered: true },
+      { kind: 'notes', id: 'n', title: undefined, points: ["V equals I R for Ohm's law.", 'He said "stop".'] },
+    ]);
   });
 
   it('clamps diagram shapes to the canvas and drops unknown colours', () => {
@@ -387,5 +416,22 @@ describe('parseProfile', () => {
     });
     expect(parseProfile({ board: 'cbse', classLevel: 12, language: 'en' })).toBeNull();
     expect(parseProfile({ board: 'nope', classLevel: 10, language: 'en' })).toBeNull();
+  });
+
+  it('keeps the chosen tutor when it is one of the tutors', () => {
+    expect(parseProfile({ board: 'cbse', classLevel: 12, stream: 'commerce', language: 'hi', tutor: 'kabir' })).toEqual({
+      board: 'cbse',
+      classLevel: 12,
+      stream: 'commerce',
+      language: 'hi',
+      tutor: 'kabir',
+    });
+    expect(parseProfile({ board: 'cbse', classLevel: 10, language: 'en', tutor: 'someone' })).toEqual({ board: 'cbse', classLevel: 10, language: 'en' });
+  });
+
+  it('has a tutor for any id, and a different voice for each tutor', () => {
+    expect(tutorFor('meera').name).toBe('Meera');
+    expect(tutorFor(undefined).id).toBe(DEFAULT_TUTOR);
+    expect(new Set(TUTORS.map((t) => t.voice)).size).toBe(TUTORS.length);
   });
 });
