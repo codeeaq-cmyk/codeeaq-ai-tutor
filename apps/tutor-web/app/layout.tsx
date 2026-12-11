@@ -1,13 +1,14 @@
 import type { Metadata, Viewport } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Geist_Mono, Plus_Jakarta_Sans } from "next/font/google";
 import "katex/dist/katex.min.css";
 import { AuthGate } from "@/features/auth/AuthGate";
 import { LOGO_APPLE, LOGO_PNG, LOGO_SRC } from "@/lib/brand";
 import "./globals.css";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
+// Friendly and easy to read at every size. Hindi and other scripts fall back to the device's own fonts.
+const jakarta = Plus_Jakarta_Sans({
+  variable: "--font-jakarta",
+  subsets: ["latin", "latin-ext"],
 });
 
 const geistMono = Geist_Mono({
@@ -29,15 +30,14 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f7f7f8" },
-    { media: "(prefers-color-scheme: dark)", color: "#0c0c10" },
-  ],
+  // Ceeq is always light, whatever the device is set to.
+  themeColor: "#f5f6fb",
+  colorScheme: "light",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${geistSans.variable} ${geistMono.variable} h-full`}>
+    <html lang="en" className={`${jakarta.variable} ${geistMono.variable} h-full`}>
       <body className="min-h-full">
         <AuthGate>{children}</AuthGate>
       </body>

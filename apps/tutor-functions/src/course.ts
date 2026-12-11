@@ -15,7 +15,7 @@ import { extractJson, plain, type Ask } from './ai';
 // Splits a chapter into modules and writes each module's quiz. Both answer
 // from the model's own knowledge of the textbook: fast, and no search quota.
 
-function describe({ profile, subject, chapter, unit }: ChapterRef): string {
+export function describe({ profile, subject, chapter, unit }: ChapterRef): string {
   const cls = [boardName(profile.board), `Class ${profile.classLevel}`, streamName(profile.stream)].filter(Boolean).join(', ');
   return `${cls} ${plain(subject, 60)}${unit ? ` (${plain(unit, 60)})` : ''}, chapter "${plain(chapter)}"`;
 }

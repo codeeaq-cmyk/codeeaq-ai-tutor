@@ -6,8 +6,11 @@ import { startAt, WORD_MS } from "./reveal";
 // KaTeX with `trust: false` refuses links, raw HTML and styling commands, and
 // escapes all text, so model-written LaTeX can't inject markup.
 function renderLatex(latex: string, displayMode: boolean): string {
-  return katex.renderToString(latex, { displayMode, throwOnError: false, trust: false, strict: "ignore" });
+  return katex.renderToString(latex, { displayMode, throwOnError: false, trust: false, strict: "ignore", macros: { ...MACROS } });
 }
+
+// Commands models write that KaTeX doesn't know. A fresh copy each time, as KaTeX may add to it.
+const MACROS = { "\\Ohm": "\\Omega", "\\ohm": "\\Omega" };
 
 /** A standalone formula. With `at`, it comes up at that moment (see reveal.ts). */
 export const MathBlock = memo(function MathBlock({ latex, at }: { latex: string; at?: number }) {

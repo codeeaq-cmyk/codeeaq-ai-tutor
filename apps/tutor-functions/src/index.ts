@@ -3,13 +3,22 @@ import { HttpsError, onCall, type CallableRequest } from 'firebase-functions/v2/
 import { defineSecret, defineString } from 'firebase-functions/params';
 import {
   FUNCTIONS_REGION,
+  isQuestionKind,
+  MAX_MARK_ITEMS,
+  MAX_QUESTIONS_PER_REQUEST,
   parseProfile,
   parseRevisionTopics,
   type ChapterPlan,
   type ChapterRef,
   type GetChapterPlanRequest,
+  type GetQuestionsRequest,
   type GetQuizRequest,
   type GetSyllabusRequest,
+  type MarkAnswersRequest,
+  type MarkAnswersResponse,
+  type MarkItem,
+  type MarkPoint,
+  type QuestionSet,
   type Quiz,
   type StartVoiceRequest,
   type StartVoiceResponse,
@@ -17,6 +26,7 @@ import {
 } from '@codeeaq/shared-types';
 import { createAsker, type Ask } from './ai';
 import { generateChapterPlan, generateQuiz } from './course';
+import { generateQuestions, markAnswers as markWrittenAnswers } from './questions';
 import { findCuratedSyllabus } from './syllabus/curated';
 import { cachedSyllabus, generateSyllabus } from './syllabus/generate';
 import { mintVoiceToken } from './voice';
@@ -59,6 +69,14 @@ function getCourseAsker(): Ask {
   const key = requireKey();
   if (courseAsker?.key !== key) courseAsker = { key, ask: createAsker(key, list(courseModels.value()), 'no-search', 20_000) };
   return courseAsker.ask;
+}
+
+// Question banks, papers and marking write long answers, so each attempt is given longer.
+let questionAsker: { key: string; ask: Ask } | undefined;
+function getQuestionAsker(): Ask {
+  const key = requireKey();
+  if (questionAsker?.key !== key) questionAsker = { key, ask: createAsker(key, list(courseModels.value()), 'no-search', 60_000) };
+  return questionAsker.ask;
 }
 
 // Syllabi try a fast answer first and web search only if that fails.
@@ -156,6 +174,66 @@ export const getQuiz = onCall<GetQuizRequest, Promise<Quiz>>(
       if (err instanceof HttpsError) throw err;
       logger.error('Quiz generation failed', { module: module.title, err: String(err) });
       throw new HttpsError('unavailable', 'Could not write the quiz right now. Please try again.');
+    }
+  },
+);
+
+/** Writes practice or exam questions of one kind for a chapter, each with a model answer and marking scheme. */
+export const getQuestions = onCall<GetQuestionsRequest, Promise<QuestionSet>>(
+  { secrets: [geminiApiKey], timeoutSeconds: 150 },
+  async (request) => {
+    requireStudent(request);
+    const ref = chapterRef(request.data);
+    const { kind, count } = request.data;
+    if (!isQuestionKind(kind) || !Number.isInteger(count) || count < 1 || count > MAX_QUESTIONS_PER_REQUEST) {
+      throw new HttpsError('invalid-argument', 'kind and count are required');
+    }
+    const topics = request.data.topics === undefined ? [] : texts(request.data.topics, 10, 100);
+    const avoid = request.data.avoid === undefined ? [] : texts(request.data.avoid, 40, 400);
+    if (!topics || !avoid) throw new HttpsError('invalid-argument', 'topics and avoid must be short lists');
+    try {
+      const questions = await generateQuestions(getQuestionAsker(), { ...ref, kind, count, topics, avoid });
+      return { questions };
+    } catch (err) {
+      logger.error('Questions failed', { chapter: ref.chapter, kind, err: String(err) });
+      throw new HttpsError('unavailable', 'Could not write the questions right now. Please try again.');
+    }
+  },
+);
+
+function markPoint(value: unknown): MarkPoint | undefined {
+  const p = value as { text?: unknown; marks?: unknown } | null;
+  const pointText = text(p?.text, 300);
+  const marks = p?.marks;
+  return pointText && typeof marks === 'number' && marks > 0 && marks <= 10 ? { text: pointText, marks } : undefined;
+}
+
+function markItem(value: unknown): MarkItem | undefined {
+  const v = value as Partial<Record<keyof MarkItem, unknown>> | null;
+  const question = text(v?.question, 3000);
+  const answer = text(v?.answer, 6000);
+  const marks = v?.marks;
+  const response = typeof v?.response === 'string' && v.response.length <= 8000 ? v.response : undefined;
+  const scheme = Array.isArray(v?.scheme) && v.scheme.length <= 10 ? v.scheme.map(markPoint) : undefined;
+  if (!question || !answer || response === undefined || !scheme?.length || scheme.some((p) => !p)) return undefined;
+  if (typeof marks !== 'number' || !Number.isInteger(marks) || marks < 1 || marks > 10) return undefined;
+  return { question, answer, marks, response, scheme: scheme as MarkPoint[] };
+}
+
+/** Marks a student's written answers against each question's marking scheme, as a board examiner would. */
+export const markAnswers = onCall<MarkAnswersRequest, Promise<MarkAnswersResponse>>(
+  { secrets: [geminiApiKey], timeoutSeconds: 150 },
+  async (request) => {
+    requireStudent(request);
+    const ref = chapterRef(request.data);
+    const raw = request.data.items;
+    const items = Array.isArray(raw) && raw.length >= 1 && raw.length <= MAX_MARK_ITEMS ? raw.map(markItem) : undefined;
+    if (!items || items.some((it) => !it)) throw new HttpsError('invalid-argument', 'items must be a short list of answers to mark');
+    try {
+      return { results: await markWrittenAnswers(getQuestionAsker(), ref, items as MarkItem[]) };
+    } catch (err) {
+      logger.error('Marking failed', { chapter: ref.chapter, count: items.length, err: String(err) });
+      throw new HttpsError('unavailable', 'Could not mark the answers right now. Please try again.');
     }
   },
 );

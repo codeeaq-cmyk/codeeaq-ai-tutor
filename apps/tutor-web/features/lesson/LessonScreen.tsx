@@ -31,7 +31,7 @@ import { useCamera, type CameraState } from "@/features/attention/useCamera";
 import { Board } from "@/features/board/Board";
 import { Missing } from "@/features/chapter/ChapterScreen";
 import { QuizView, type QuizResult } from "@/features/quiz/QuizView";
-import { Icon, Logo, PrimaryButton } from "@/features/ui";
+import { CARD, Icon, Logo, PRIMARY, PrimaryButton, SECONDARY } from "@/features/ui";
 import { CeeqOrb } from "@/features/voice/CeeqOrb";
 import { useCeeqVoice, type ToolHandler } from "@/features/voice/useCeeqVoice";
 import { loadQuiz, prefetchQuiz, useChapterPlan } from "@/lib/course";
@@ -126,8 +126,8 @@ function Revision(props: LessonProps) {
         <h1 className="text-xl font-semibold">Nothing to revise here right now</h1>
         <p className="max-w-sm text-muted">Ceeq will remind you when a topic in “{mod.title}” needs another look.</p>
         <div className="mt-4 flex flex-wrap justify-center gap-3">
-          <Link href={props.target.href()} className="rounded-xl bg-accent px-4 py-2.5 font-semibold text-accent-fg hover:opacity-90">Back to the chapter</Link>
-          <Link href={props.target.href(mod.id)} className="rounded-xl border border-line px-4 py-2.5 font-medium hover:border-muted">Open the lesson</Link>
+          <Link href={props.target.href()} className={PRIMARY}>Back to the chapter</Link>
+          <Link href={props.target.href(mod.id)} className={SECONDARY}>Open the lesson</Link>
         </div>
       </main>
     );
@@ -928,11 +928,13 @@ function ModuleLesson({ target, plan, index, provisional, startWithQuiz, topics 
 
   const viewToggle =
     view === "lesson" ? (
-      <button onClick={openQuiz} className="w-full rounded-xl border border-line px-4 py-2.5 text-sm font-medium hover:border-muted">
+      <button onClick={openQuiz} className={`${SECONDARY} w-full text-sm`}>
+        <Icon name="exam" className="h-4.5 w-4.5" />
         {best ? "Retake the quiz" : "Take the quiz"}
       </button>
     ) : (
-      <button onClick={backToLesson} className="w-full rounded-xl border border-line px-4 py-2.5 text-sm font-medium hover:border-muted">
+      <button onClick={backToLesson} className={`${SECONDARY} w-full text-sm`}>
+        <Icon name="pencil" className="h-4.5 w-4.5" />
         Back to the whiteboard
       </button>
     );
@@ -942,18 +944,24 @@ function ModuleLesson({ target, plan, index, provisional, startWithQuiz, topics 
   return (
     <div className="flex h-dvh flex-col">
       <header className="flex items-center gap-3 border-b border-line bg-surface px-3 py-2.5 sm:px-5">
-        <Link href={target.href()} onClick={voice.end} className="rounded-lg p-1.5 text-muted hover:bg-surface-2 hover:text-fg" aria-label="Back to the chapter">
+        <Link
+          href={target.href()}
+          onClick={voice.end}
+          className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-line bg-surface text-muted shadow-card transition hover:border-accent/40 hover:text-fg"
+          aria-label="Back to the chapter"
+        >
           <Icon name="back" />
         </Link>
         <div className="min-w-0 flex-1">
           <div className="truncate text-xs text-muted">
             {target.chapter} · {topics ? `Revision · ${topics.length === 1 ? "1 topic" : `${topics.length} topics`}` : `Module ${index + 1} of ${plan.modules.length}`}
           </div>
-          <h1 className="truncate font-semibold">{mod.title}</h1>
+          <h1 className="truncate font-bold">{mod.title}</h1>
         </div>
         {best && (
-          <span className="hidden text-sm text-muted sm:inline">
-            Best quiz <span className="font-medium text-fg tabular-nums">{best.score}/{best.total}</span>
+          <span className="hidden items-center gap-1.5 rounded-full bg-accent-soft px-3 py-1 text-sm font-medium text-accent sm:inline-flex">
+            <Icon name="trophy" className="h-4 w-4" />
+            Best quiz <span className="font-bold tabular-nums">{best.score}/{best.total}</span>
           </span>
         )}
         {/* On wide screens the logo is Ceeq herself, in her panel. */}
@@ -970,7 +978,7 @@ function ModuleLesson({ target, plan, index, provisional, startWithQuiz, topics 
       </div>
 
       <div className="flex min-h-0 flex-1">
-        <section className="min-w-0 flex-1 overflow-y-auto bg-surface" aria-label={view === "quiz" ? "Quiz" : view === "done" ? "Revision summary" : "Whiteboard"}>
+        <section className={`min-w-0 flex-1 overflow-y-auto ${view === "lesson" ? "board-dots" : "bg-surface"}`} aria-label={view === "quiz" ? "Quiz" : view === "done" ? "Revision summary" : "Whiteboard"}>
           {view === "quiz" ? (
             <QuizView
               moduleTitle={mod.title}
@@ -985,14 +993,14 @@ function ModuleLesson({ target, plan, index, provisional, startWithQuiz, topics 
           ) : view === "done" ? (
             <div className="mx-auto max-w-2xl px-5 py-6 sm:px-8 sm:py-10">
               <div className="mb-5 text-sm font-medium text-muted">Revision · {mod.title}</div>
-              <h2 className="text-2xl font-semibold tracking-tight">Revision done</h2>
+              <h2 className="text-2xl font-bold tracking-tight">Revision done</h2>
               <p className="mt-1 text-muted">Here is how each topic went. Ceeq will remind you when one needs another look.</p>
-              <div className="mt-6 rounded-2xl border border-line p-5">{topicList}</div>
+              <div className={`mt-6 p-5 ${CARD}`}>{topicList}</div>
               <div className="mt-6 flex flex-wrap gap-3">
-                <Link href={target.href()} onClick={voice.end} className="inline-flex items-center gap-2 rounded-xl bg-accent px-5 py-3 font-semibold text-accent-fg shadow-sm hover:opacity-90">
+                <Link href={target.href()} onClick={voice.end} className="inline-flex items-center gap-2 rounded-xl bg-accent px-5 py-3 font-semibold text-accent-fg shadow-accent transition hover:bg-accent-strong active:scale-[0.98]">
                   Back to chapter <Icon name="chevron" className="h-4 w-4" />
                 </Link>
-                <button onClick={openQuiz} className="rounded-xl border border-line bg-surface px-4 py-3 font-medium hover:border-muted">
+                <button onClick={openQuiz} className={`${SECONDARY} py-3`}>
                   {best ? "Retake the quiz" : "Take the quiz"}
                 </button>
               </div>
@@ -1002,7 +1010,7 @@ function ModuleLesson({ target, plan, index, provisional, startWithQuiz, topics 
           )}
         </section>
 
-        <aside className="hidden w-104 shrink-0 flex-col gap-6 overflow-y-auto border-l border-line bg-bg p-6 lg:flex xl:w-120">
+        <aside className="hidden w-104 shrink-0 flex-col gap-5 overflow-y-auto border-l border-line bg-bg p-5 lg:flex xl:w-120">
           <CeeqOrb activity={paused ? "idle" : voice.activity} getLevel={voice.getLevel} />
           {selfView(false)}
           {!live && (
@@ -1032,7 +1040,13 @@ function ModuleLesson({ target, plan, index, provisional, startWithQuiz, topics 
               ))}
           </div>
           {/* Once a revision is done the main panel shows how each topic went. */}
-          {topics ? view !== "done" && topicList : <Goals module={mod} statuses={goals} due={dueGoals(progress, clock).map((g) => g.index)} />}
+          {topics ? (
+            view !== "done" && <div className={`p-5 ${CARD}`}>{topicList}</div>
+          ) : (
+            <div className={`p-5 ${CARD}`}>
+              <Goals module={mod} statuses={goals} due={dueGoals(progress, clock).map((g) => g.index)} />
+            </div>
+          )}
           {progress && progress.correct + progress.incorrect > 0 && (
             <p className="text-sm text-muted">
               {progress.correct} of {progress.correct + progress.incorrect} answers right
@@ -1057,15 +1071,15 @@ function ModuleLesson({ target, plan, index, provisional, startWithQuiz, topics 
             </div>
             <button
               onClick={voice.toggleMic}
-              className={`grid h-11 w-11 shrink-0 place-items-center rounded-full transition-colors ${
-                voice.micOn ? "bg-accent text-accent-fg" : "bg-surface-2 text-muted"
+              className={`grid h-11 w-11 shrink-0 place-items-center rounded-full transition duration-200 active:scale-95 ${
+                voice.micOn ? "bg-accent text-accent-fg shadow-accent" : "bg-surface-2 text-muted"
               }`}
               aria-label={voice.micOn ? "Mute microphone" : "Unmute microphone"}
               title={voice.micOn ? "Mic on — just talk" : "Mic off"}
             >
               <Icon name={voice.micOn ? "mic" : "mic-off"} />
             </button>
-            <form onSubmit={onSend} className="flex min-w-0 flex-1 items-center gap-2 rounded-full border border-line bg-bg pl-4 pr-1.5 focus-within:border-accent">
+            <form onSubmit={onSend} className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-full border border-line bg-bg pr-1.5 pl-4 transition focus-within:border-accent focus-within:ring-4 focus-within:ring-accent/15">
               <input
                 value={text}
                 onChange={(e) => setText(e.target.value)}
@@ -1073,7 +1087,7 @@ function ModuleLesson({ target, plan, index, provisional, startWithQuiz, topics 
                 className="plain-focus min-w-0 flex-1 bg-transparent py-2.5 placeholder:text-muted"
                 maxLength={500}
               />
-              <button type="submit" disabled={!text.trim()} className="grid h-8 w-8 place-items-center rounded-full bg-fg text-bg disabled:opacity-20" aria-label="Send">
+              <button type="submit" disabled={!text.trim()} className="grid h-9 w-9 place-items-center rounded-full bg-accent text-accent-fg transition hover:bg-accent-strong disabled:bg-line disabled:text-muted" aria-label="Send">
                 <Icon name="send" className="h-4 w-4" />
               </button>
             </form>
@@ -1150,7 +1164,7 @@ function Parts({ current, onSelect, disabled }: { current: Part; onSelect: (part
             disabled={disabled}
             title={p.go}
             className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 transition-colors disabled:opacity-50 ${
-              i === at ? "bg-accent font-medium text-accent-fg" : `hover:bg-surface-2 hover:text-fg ${i < at ? "text-fg" : "text-muted"}`
+              i === at ? "bg-accent font-semibold text-accent-fg shadow-accent" : `hover:bg-surface-2 hover:text-fg ${i < at ? "text-fg" : "text-muted"}`
             }`}
           >
             {i < at ? <Icon name="check" className="h-3.5 w-3.5" /> : <span className="tabular-nums">{i + 1}</span>}
@@ -1171,7 +1185,7 @@ function TranscriptToggle({ on, onToggle }: { on: boolean; onToggle: () => void 
       aria-pressed={on}
       aria-label="Transcript of what Ceeq says"
       title={on ? "Hide what Ceeq is saying" : "Show what Ceeq is saying, in writing"}
-      className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-sm text-muted transition-colors hover:text-fg ${on ? "border-accent" : "border-line hover:border-muted"}`}
+      className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm text-muted shadow-card transition-colors hover:text-fg ${on ? "border-accent bg-accent-soft" : "border-line bg-surface hover:border-accent/40"}`}
     >
       <Icon name="transcript" className="h-4 w-4" />
       {/* On a phone there is room for the picture and the word after it only. */}
@@ -1192,7 +1206,7 @@ const STATUS_STYLE = {
 function Goals({ module, statuses, due }: { module: ModulePlan; statuses: GoalStatus[]; due: number[] }) {
   return (
     <div>
-      <h2 className="mb-3 text-sm font-medium text-muted">In this module</h2>
+      <h2 className="mb-3 text-xs font-bold tracking-wider text-muted uppercase">In this module</h2>
       <ol className="space-y-2.5">
         {module.goals.map((goal, i) => {
           const status = statuses[i] ?? "todo";
@@ -1234,7 +1248,7 @@ function RevisionTopics({
 }) {
   return (
     <div>
-      <h2 className="mb-3 text-sm font-medium text-muted">Revising</h2>
+      <h2 className="mb-3 text-xs font-bold tracking-wider text-muted uppercase">Revising</h2>
       <ol className="space-y-3.5">
         {topics.map((topic) => {
           const outcome = outcomes[topic.index];

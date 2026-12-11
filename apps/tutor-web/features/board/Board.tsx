@@ -158,7 +158,17 @@ export function Board({ board, empty, paused = false }: { board: BoardState; emp
   }, [lastId, board.blocks.length, board.highlight]);
 
   if (!board.blocks.length) {
-    return <div className="flex h-full items-center justify-center p-8 text-center text-muted">{empty}</div>;
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-4 p-8 text-center">
+        <span className="grid h-16 w-16 place-items-center rounded-2xl bg-surface text-accent shadow-lift ring-1 ring-line" aria-hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className="h-7 w-7">
+            <path d="M12 20h9" />
+            <path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z" />
+          </svg>
+        </span>
+        <p className="max-w-sm text-lg text-muted">{empty}</p>
+      </div>
+    );
   }
 
   const times = drawTimes(board);

@@ -15,7 +15,7 @@ import {
   type StreamId,
 } from "@codeeaq/shared-types";
 import { AccountMenu } from "@/features/auth/AccountMenu";
-import { Chip, PrimaryButton, Wordmark } from "@/features/ui";
+import { CARD, Chip, Icon, PrimaryButton, Wordmark } from "@/features/ui";
 import { saveProfile, useProfile } from "@/lib/profile";
 import { useHydrated } from "@/lib/storage";
 
@@ -47,19 +47,26 @@ function SetupForm({
 
   const profile = parseProfile({ board, classLevel, stream, language });
 
+  const showStream = classLevel !== null && needsStream(classLevel);
+  let step = 0;
+
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col px-5 py-6 sm:py-10">
+    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col px-5 py-6 sm:py-8">
       <header className="flex items-center justify-between">
         <Wordmark href="/" />
         <AccountMenu />
       </header>
-      <div className="mt-10 sm:mt-16">
-        <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Learn every chapter, out loud.</h1>
+      <div className="mt-10 sm:mt-14">
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-accent-soft px-3 py-1 text-sm font-semibold text-accent">
+          <Icon name="sparkle" className="h-4 w-4" />
+          {initial ? "Change what you study" : "Let’s get you set up"}
+        </span>
+        <h1 className="mt-4 text-3xl font-bold tracking-tight text-balance sm:text-4xl">Learn every chapter, out loud.</h1>
         <p className="mt-2 text-lg text-muted">Tell Ceeq what you study. Your whole syllabus appears, ready to learn.</p>
       </div>
 
-      <div className="mt-10 flex flex-col gap-8">
-        <Field label="Board">
+      <div className="mt-8 flex flex-col gap-4">
+        <Field step={++step} label="Your board" done>
           {BOARDS.map((b) => (
             <Chip key={b.id} selected={board === b.id} onClick={() => setBoard(b.id)}>
               {b.name}
@@ -67,18 +74,18 @@ function SetupForm({
           ))}
         </Field>
 
-        <Field label="Class">
-          <div className="grid w-full grid-cols-6 gap-2 sm:grid-cols-12">
+        <Field step={++step} label="Your class" done={classLevel !== null}>
+          <div className="grid w-full grid-cols-4 gap-2 sm:grid-cols-6">
             {CLASS_LEVELS.map((c) => (
-              <Chip key={c} selected={classLevel === c} onClick={() => setClassLevel(c)} className="px-0">
+              <Chip key={c} selected={classLevel === c} onClick={() => setClassLevel(c)} className="px-0 tabular-nums" aria-label={`Class ${c}`}>
                 {c}
               </Chip>
             ))}
           </div>
         </Field>
 
-        {classLevel !== null && needsStream(classLevel) && (
-          <Field label="Stream">
+        {showStream && (
+          <Field step={++step} label="Your stream" done={!!stream}>
             {STREAMS.map((s) => (
               <Chip key={s.id} selected={stream === s.id} onClick={() => setStream(s.id)}>
                 {s.name}
@@ -87,7 +94,7 @@ function SetupForm({
           </Field>
         )}
 
-        <Field label="Ceeq speaks">
+        <Field step={++step} label="Ceeq speaks" note="The language Ceeq teaches in." done>
           {LANGUAGES.map((l) => (
             <Chip key={l.id} selected={language === l.id} onClick={() => setLanguage(l.id)}>
               {l.name}
@@ -96,7 +103,7 @@ function SetupForm({
         </Field>
       </div>
 
-      <div className="sticky bottom-0 mt-auto bg-gradient-to-t from-bg from-60% pt-8 pb-2">
+      <div className="sticky bottom-0 -mx-5 mt-auto bg-linear-to-t from-bg from-65% to-transparent px-5 pt-10 pb-4">
         <PrimaryButton
           className="w-full text-lg"
           disabled={!profile}
@@ -106,17 +113,31 @@ function SetupForm({
             onDone();
           }}
         >
-          Show my syllabus
+          {profile ? "Show my syllabus" : classLevel === null ? "Choose your class" : "Choose your stream"}
+          {profile && <Icon name="chevron" className="h-5 w-5" />}
         </PrimaryButton>
       </div>
     </main>
   );
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+function Field({ step, label, note, done, children }: { step: number; label: string; note?: string; done: boolean; children: React.ReactNode }) {
   return (
-    <section>
-      <h2 className="mb-3 text-sm font-medium text-muted">{label}</h2>
+    <section className={`p-5 sm:p-6 ${CARD}`}>
+      <div className="mb-4 flex items-center gap-3">
+        <span
+          className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-sm font-bold transition-colors ${
+            done ? "bg-accent text-accent-fg" : "bg-surface-2 text-muted"
+          }`}
+          aria-hidden
+        >
+          {done ? <Icon name="check" className="h-4 w-4" /> : step}
+        </span>
+        <div>
+          <h2 className="font-semibold">{label}</h2>
+          {note && <p className="text-sm text-muted">{note}</p>}
+        </div>
+      </div>
       <div className="flex flex-wrap gap-2">{children}</div>
     </section>
   );

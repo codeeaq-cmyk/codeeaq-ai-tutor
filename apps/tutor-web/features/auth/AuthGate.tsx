@@ -2,6 +2,7 @@
 
 import { useEffect, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { Logo } from "@/features/ui";
 import { useAccount } from "@/lib/account";
 
 /**
@@ -25,8 +26,11 @@ export function AuthGate({ children }: { children: ReactNode }) {
   if (onLogin) return children;
   if (account.status === "signed-in" && account.ready) return children;
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center gap-3 p-6 text-center" aria-busy>
-      <span className="skeleton h-10 w-10 rounded-full" />
+    <main className="flex min-h-screen flex-col items-center justify-center gap-4 p-6 text-center" aria-busy>
+      <span className="relative grid h-14 w-14 place-items-center">
+        <span className="absolute inset-0 animate-spin rounded-full border-[3px] border-accent/15 border-t-accent" aria-hidden />
+        <Logo size={28} />
+      </span>
       {/* Only a device new to the student waits here long enough to read this. */}
       {account.status === "signed-in" && <p className="text-muted">Getting your lessons…</p>}
     </main>

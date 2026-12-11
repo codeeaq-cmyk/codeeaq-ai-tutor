@@ -107,7 +107,10 @@ export function QuizView({ moduleTitle, load, onFinished, onActivity, onRevisitL
   if (phase.name === "loading") {
     return (
       <Shell title={moduleTitle}>
-        <p className="text-muted">Writing your quiz…</p>
+        <p className="flex items-center gap-2 text-muted">
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-accent/20 border-t-accent" aria-hidden />
+          Writing your quiz…
+        </p>
         <div className="skeleton mt-6 h-8 w-4/5 rounded-lg" />
         <div className="mt-6 space-y-3">
           {[0, 1, 2, 3].map((i) => (
@@ -142,7 +145,7 @@ export function QuizView({ moduleTitle, load, onFinished, onActivity, onRevisitL
             <span className="absolute text-xl font-semibold tabular-nums">{score}/{total}</span>
           </div>
           <div>
-            <h2 className="text-2xl font-semibold tracking-tight">
+            <h2 className="text-2xl font-bold tracking-tight">
               {score === total ? "Perfect score!" : passed ? "Module passed" : "Not there yet"}
             </h2>
             <p className="mt-1 text-muted">
@@ -157,7 +160,7 @@ export function QuizView({ moduleTitle, load, onFinished, onActivity, onRevisitL
 
         <div className="mt-6 flex flex-wrap gap-3">
           {passed ? (
-            <Link href={next.href} className="inline-flex items-center gap-2 rounded-xl bg-accent px-5 py-3 font-semibold text-accent-fg shadow-sm hover:opacity-90">
+            <Link href={next.href} className="inline-flex items-center gap-2 rounded-xl bg-accent px-5 py-3 font-semibold text-accent-fg shadow-accent transition hover:bg-accent-strong active:scale-[0.98]">
               {next.label} <Icon name="chevron" className="h-4 w-4" />
             </Link>
           ) : (
@@ -178,7 +181,7 @@ export function QuizView({ moduleTitle, load, onFinished, onActivity, onRevisitL
         {revise && (
           <Link
             href={revise.href}
-            className="mt-6 flex items-center gap-4 rounded-2xl border border-line bg-surface p-4 transition-colors hover:border-(--ink-amber)"
+            className="mt-6 flex items-center gap-4 rounded-2xl border border-line bg-surface shadow-card p-4 transition-colors hover:border-(--ink-amber)"
           >
             <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-(--ink-amber)" aria-hidden />
             <span className="min-w-0 flex-1">
@@ -196,12 +199,12 @@ export function QuizView({ moduleTitle, load, onFinished, onActivity, onRevisitL
           {phase.questions.map((q, i) => {
             const right = phase.picks[i] === q.answer;
             return (
-              <li key={i} className="rounded-2xl border border-line p-4">
+              <li key={i} className="rounded-2xl border border-line bg-surface p-4 shadow-card">
                 <div className="flex gap-3">
                   <span
                     className={`mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full text-xs font-semibold text-white ${right ? "bg-(--ink-green)" : "bg-(--ink-red)"}`}
                   >
-                    {right ? <Icon name="check" className="h-3.5 w-3.5" /> : "✕"}
+                    <Icon name={right ? "check" : "close"} className="h-3.5 w-3.5" />
                   </span>
                   <div className="min-w-0">
                     <p className="font-medium"><MathText text={q.question} /></p>
@@ -247,7 +250,7 @@ export function QuizView({ moduleTitle, load, onFinished, onActivity, onRevisitL
         </span>
       </div>
 
-      <h2 key={phase.index} className="block-in mt-6 text-xl font-medium leading-snug sm:text-2xl">
+      <h2 key={phase.index} className="block-in mt-6 text-xl leading-snug font-semibold sm:text-2xl">
         <MathText text={q.question} />
       </h2>
 
@@ -256,12 +259,12 @@ export function QuizView({ moduleTitle, load, onFinished, onActivity, onRevisitL
           const isAnswer = i === q.answer;
           const isPicked = i === picked;
           const style = !answered
-            ? "border-line hover:border-accent hover:bg-accent-soft"
+            ? "border-line bg-surface shadow-card hover:border-accent hover:bg-accent-soft"
             : isAnswer
               ? "border-(--ink-green) bg-[color-mix(in_oklab,var(--ink-green)_12%,transparent)]"
               : isPicked
                 ? "border-(--ink-red) bg-[color-mix(in_oklab,var(--ink-red)_10%,transparent)]"
-                : "border-line opacity-55";
+                : "border-line bg-surface opacity-55";
           return (
             <button
               key={i}
@@ -269,10 +272,10 @@ export function QuizView({ moduleTitle, load, onFinished, onActivity, onRevisitL
               aria-checked={isPicked}
               disabled={answered}
               onClick={() => pick(i)}
-              className={`flex w-full items-center gap-4 rounded-xl border-2 px-4 py-3.5 text-left text-base transition-colors sm:text-lg ${style}`}
+              className={`flex min-h-14 w-full items-center gap-4 rounded-2xl border-2 px-4 py-3.5 text-left text-base transition duration-200 active:scale-[0.99] sm:text-lg ${style}`}
             >
               <span
-                className={`grid h-7 w-7 shrink-0 place-items-center rounded-lg text-sm font-semibold ${
+                className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg text-sm font-bold ${
                   answered && isAnswer ? "bg-(--ink-green) text-white" : answered && isPicked ? "bg-(--ink-red) text-white" : "bg-surface-2 text-muted"
                 }`}
               >
@@ -286,8 +289,15 @@ export function QuizView({ moduleTitle, load, onFinished, onActivity, onRevisitL
 
       <div className="mt-6 min-h-24" aria-live="polite">
         {answered && (
-          <div className="block-in">
-            <p className="font-semibold">{picked === q.answer ? "Correct!" : "Not quite."}</p>
+          <div
+            className={`block-in rounded-2xl border p-4 sm:p-5 ${
+              picked === q.answer ? "border-[#15803d]/25 bg-[#15803d]/6" : "border-[#dc2626]/20 bg-[#dc2626]/5"
+            }`}
+          >
+            <p className={`flex items-center gap-2 font-bold ${picked === q.answer ? "text-(--ink-green)" : "text-(--ink-red)"}`}>
+              <Icon name={picked === q.answer ? "check" : "close"} className="h-5 w-5" />
+              {picked === q.answer ? "Correct!" : "Not quite."}
+            </p>
             {q.explanation && <p className="mt-1 leading-relaxed text-muted"><MathText text={q.explanation} /></p>}
             <PrimaryButton className="mt-4" onClick={advance} autoFocus>
               {last ? "See results" : "Next question"}
@@ -309,5 +319,5 @@ function Shell({ title, children }: { title: string; children: React.ReactNode }
 }
 
 function SecondaryButton(props: React.ButtonHTMLAttributes<HTMLButtonElement>) {
-  return <button className="rounded-xl border border-line bg-surface px-4 py-3 font-medium hover:border-muted" {...props} />;
+  return <button className="rounded-xl border border-line bg-surface shadow-card px-4 py-3 font-medium hover:border-accent/40" {...props} />;
 }

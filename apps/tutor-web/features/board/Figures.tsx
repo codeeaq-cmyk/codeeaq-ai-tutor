@@ -12,7 +12,7 @@ import { PICTURE_FONT } from "./Scenes";
 // once it is there. `at` is the moment a piece starts (see reveal.ts).
 
 const ink = (c: BoardColor | undefined, fallback = "var(--fg)") => (c ? `var(--ink-${c})` : fallback);
-const FONT = "var(--font-geist-sans), system-ui, sans-serif";
+const FONT = "var(--font-jakarta), system-ui, sans-serif";
 const EDGE = 4;
 
 /** Rough rendered width of text; exact metrics aren't available before paint. */

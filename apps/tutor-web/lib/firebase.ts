@@ -6,8 +6,12 @@ import { FUNCTIONS_REGION } from "@codeeaq/shared-types";
 import type {
   ChapterPlan,
   GetChapterPlanRequest,
+  GetQuestionsRequest,
   GetQuizRequest,
   GetSyllabusRequest,
+  MarkAnswersRequest,
+  MarkAnswersResponse,
+  QuestionSet,
   Quiz,
   StartVoiceRequest,
   StartVoiceResponse,
@@ -45,6 +49,9 @@ if (USING_EMULATORS && !existing) {
 const getSyllabusFn = httpsCallable<GetSyllabusRequest, Syllabus>(functions, "getSyllabus", { timeout: 130_000 });
 const getChapterPlanFn = httpsCallable<GetChapterPlanRequest, ChapterPlan>(functions, "getChapterPlan", { timeout: 95_000 });
 const getQuizFn = httpsCallable<GetQuizRequest, Quiz>(functions, "getQuiz", { timeout: 95_000 });
+// Long answers take a while to write and to mark.
+const getQuestionsFn = httpsCallable<GetQuestionsRequest, QuestionSet>(functions, "getQuestions", { timeout: 155_000 });
+const markAnswersFn = httpsCallable<MarkAnswersRequest, MarkAnswersResponse>(functions, "markAnswers", { timeout: 155_000 });
 const createVoiceSessionFn = httpsCallable<StartVoiceRequest, StartVoiceResponse>(functions, "createVoiceSession");
 
 export async function fetchSyllabus(request: GetSyllabusRequest) {
@@ -61,4 +68,12 @@ export async function fetchChapterPlan(request: GetChapterPlanRequest) {
 
 export async function fetchQuiz(request: GetQuizRequest) {
   return (await getQuizFn(request)).data;
+}
+
+export async function fetchQuestions(request: GetQuestionsRequest) {
+  return (await getQuestionsFn(request)).data;
+}
+
+export async function fetchMarks(request: MarkAnswersRequest) {
+  return (await markAnswersFn(request)).data;
 }

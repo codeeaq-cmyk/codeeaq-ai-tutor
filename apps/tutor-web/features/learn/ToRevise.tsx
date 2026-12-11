@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { CARD, Icon } from "@/features/ui";
 import { dayLabel, reasonFor, type ModuleToRevise } from "@/lib/revise";
 
 /** How many modules are listed before the rest is folded away. */
@@ -26,8 +27,10 @@ export function ToRevise({ modules, now }: { modules: ModuleToRevise[]; now: num
 
   if (!due.length) {
     return (
-      <section aria-label="To revise" className="mt-2 flex items-center gap-3 rounded-2xl border border-line bg-surface px-4 py-3.5 text-sm text-muted">
-        <span className="h-2 w-2 shrink-0 rounded-full bg-(--ink-green)" aria-hidden />
+      <section aria-label="To revise" className={`mb-3 flex items-center gap-3 px-4 py-3.5 text-sm text-muted ${CARD}`}>
+        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[#15803d]/10 text-(--ink-green)" aria-hidden>
+          <Icon name="check" className="h-4 w-4" />
+        </span>
         <p>Nothing to revise today. {comingUp}</p>
       </section>
     );
@@ -35,21 +38,26 @@ export function ToRevise({ modules, now }: { modules: ModuleToRevise[]; now: num
 
   const shown = all ? due : due.slice(0, SHOWN);
   return (
-    <section aria-label="To revise" className="mt-2 overflow-hidden rounded-2xl border border-line bg-surface">
-      <div className="px-4 pt-4 pb-3">
-        <h2 className="font-semibold">
-          To revise <span className="font-normal text-muted">· {topics === 1 ? "1 topic" : `${topics} topics`}</span>
-        </h2>
-        <p className="mt-0.5 text-sm text-muted">These slipped in practice or a quiz. Ceeq will teach them again and check you’ve got them.</p>
+    <section aria-label="To revise" className={`mb-3 overflow-hidden ${CARD}`}>
+      <div className="flex items-start gap-3 bg-linear-to-r from-[#b45309]/8 to-transparent px-4 pt-4 pb-3">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[#b45309]/12 text-(--ink-amber)" aria-hidden>
+          <Icon name="target" className="h-5 w-5" />
+        </span>
+        <div>
+          <h2 className="font-bold">
+            To revise <span className="font-medium text-muted">· {topics === 1 ? "1 topic" : `${topics} topics`}</span>
+          </h2>
+          <p className="mt-0.5 text-sm text-muted">These slipped in practice or a quiz. Ceeq will teach them again and check you’ve got them.</p>
+        </div>
       </div>
       <ul>
         {shown.map((m) => (
           <li key={m.id} className="border-t border-line">
-            <Link href={m.href} className="flex items-start gap-3.5 px-4 py-3.5 hover:bg-surface-2">
+            <Link href={m.href} className="flex items-start gap-3.5 px-4 py-3.5 transition-colors hover:bg-surface-2">
               <span className="mt-2 h-2 w-2 shrink-0 rounded-full bg-(--ink-amber)" aria-hidden />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-xs text-muted">{m.subject} · {m.chapter}</span>
-                <span className="block font-medium">{m.module.title}</span>
+                <span className="block font-semibold">{m.module.title}</span>
                 <span className="mt-1 block space-y-0.5 text-sm text-muted">
                   {m.due.map((g) => (
                     <span key={g.index} className="block">
@@ -59,13 +67,13 @@ export function ToRevise({ modules, now }: { modules: ModuleToRevise[]; now: num
                   ))}
                 </span>
               </span>
-              <span className="mt-1 shrink-0 rounded-xl bg-accent px-3.5 py-2 text-sm font-semibold text-accent-fg">Revise</span>
+              <span className="mt-1 shrink-0 rounded-xl bg-accent px-3.5 py-2 text-sm font-semibold text-accent-fg shadow-accent">Revise</span>
             </Link>
           </li>
         ))}
       </ul>
       {due.length > SHOWN && (
-        <button onClick={() => setAll((a) => !a)} className="w-full border-t border-line px-4 py-2.5 text-left text-sm font-medium text-accent hover:bg-surface-2">
+        <button onClick={() => setAll((a) => !a)} className="w-full border-t border-line px-4 py-3 text-left text-sm font-semibold text-accent hover:bg-surface-2">
           {all ? "Show fewer" : `Show ${due.length - SHOWN} more`}
         </button>
       )}

@@ -87,6 +87,23 @@ export function extractJson(text: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+/**
+ * Puts back LaTeX the model wrote with a single backslash inside a JSON string.
+ * There "\text" reads as a tab and "ext", "\frac" as a form feed and "rac", and
+ * "\Omega" is no escape at all, so the reply cannot be read. A control
+ * character's escape followed by a lowercase letter is never meant, nor is a
+ * newline's before the name of a LaTeX command; any other backslash that
+ * starts no JSON escape is LaTeX too. Each gets its backslash doubled.
+ */
+export function repairLatexEscapes(json: string): string {
+  const lead = String.raw`(?<!\\)((?:\\\\)*)\\`;
+  return json
+    .replace(new RegExp(`${lead}([tfbr])(?=[a-z])`, 'g'), String.raw`$1\\$2`)
+    .replace(new RegExp(`${lead}n(?=(?:eq|e|u|abla|ewline|ot|eg|exists|leq|geq|mid|parallel)(?![a-z]))`, 'g'), String.raw`$1\\n`)
+    .replace(new RegExp(`${lead}u(?![0-9a-fA-F]{4})`, 'g'), String.raw`$1\\u`)
+    .replace(new RegExp(`${lead}(?=[^"\\\\/bfnrtu])`, 'g'), String.raw`$1\\`);
+}
+
 /** Keeps names from a request from breaking out of a prompt. */
 export function plain(text: string, max = 120): string {
   return text.replace(/[\p{Cc}"`<>{}[\]]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
