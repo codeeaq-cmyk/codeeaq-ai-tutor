@@ -40,6 +40,7 @@ export function drawMs(block: BoardBlock, kept = 0): number {
     case "list":
       return block.items.slice(kept).reduce((total, item) => total + writeMs(item), block.title && !kept ? 250 : 0);
     case "notes":
+    case "textbook":
       return block.points.slice(kept).reduce((total, point) => total + writeMs(point), kept ? 0 : 250);
     case "callout":
       return 250 + writeMs(block.text);
@@ -56,6 +57,9 @@ export function drawMs(block: BoardBlock, kept = 0): number {
       return block.steps.length * STEP_MS + (block.loop ? 600 : 0);
     case "labelled":
       return 600 + block.labels.length * LABEL_MS;
+    case "chart":
+      // As ChartFigure draws it: a mark at a time, about three to a box and two to an arrow.
+      return (block.nodes.length * 3 + block.links.length * 2) * 140 + 400;
     case "choice":
       return (block.text ? writeMs(block.text) : 0) + block.options.length * CHOICE_MS + 300;
   }

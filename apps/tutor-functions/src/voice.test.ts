@@ -35,7 +35,7 @@ describe('buildTutorPrompt', () => {
     expect(prompt).not.toContain('Algebra"');
   });
 
-  it('explains the whole module before asking the student anything', () => {
+  it('explains the module before practising it, checking as it goes', () => {
     const prompt = buildTutorPrompt(base);
     const explain = prompt.indexOf('PART 1, EXPLAIN');
     const practise = prompt.indexOf('PART 2, PRACTISE');
@@ -43,14 +43,51 @@ describe('buildTutorPrompt', () => {
     expect(explain).toBeGreaterThan(0);
     expect(practise).toBeGreaterThan(explain);
     expect(quiz).toBeGreaterThan(practise);
-    expect(prompt).toContain('Never ask the student to answer anything about the topic before you have explained it.');
+    expect(prompt).toContain('Never test the student on something you have not explained yet');
+    expect(prompt).toContain('never move on past clear confusion');
     // The explanation opens with what and why, and hands over with start_practice.
     const explaining = prompt.slice(explain, practise);
     expect(explaining).toContain('callout with tone "why"');
-    expect(explaining).toContain('Do not ask the student questions');
     expect(explaining).toContain('a call to start_practice');
+    // It is a conversation: a guess at each problem and a check of each idea, which the app waits for.
+    expect(explaining).toContain('ASKING AS YOU EXPLAIN');
+    expect(explaining).toContain('a turn that ends on a question is a question to the student');
+    expect(explaining).toContain('ADAPT TO THE STUDENT');
+    expect(explaining).not.toContain('Do not ask the student questions');
     // Tool calls after speech has begun make the model restart its sentence.
     expect(prompt).toContain('Never call a tool once you have started speaking.');
+  });
+
+  it('teaches each goal as a problem, the idea a piece at a time, a check, the textbook words, then using it', () => {
+    const prompt = buildTutorPrompt(base);
+    const explaining = prompt.slice(prompt.indexOf('PART 1, EXPLAIN'), prompt.indexOf('PART 2, PRACTISE'));
+    const steps = ['1. THE PROBLEM', '2. THE IDEA, A PIECE AT A TIME', '3. CHECK', '4. THE TEXTBOOK WORDS', '5. USING IT'].map((s) => explaining.indexOf(s));
+    expect(steps.every((at) => at > 0)).toBe(true);
+    expect([...steps].sort((a, b) => a - b)).toEqual(steps);
+    expect(explaining).toContain('callout with tone "problem"');
+    expect(explaining).toContain('callout with tone "apply"');
+    // A drawing is built up as it is explained, and only shown whole once its parts have been.
+    expect(explaining).toContain('Build the drawing as you go');
+    expect(prompt).toContain('Show the finished drawing only once you have explained its parts.');
+    expect(prompt).toContain('never the whole lesson at once');
+    // Praise says what was good, never a stock phrase.
+    expect(prompt).toContain('Never empty praise');
+    expect(prompt).toContain('CLEAR, SIMPLE ENGLISH');
+    // The exam wording has a side note of its own, in the words of the student's own textbook.
+    expect(prompt).toContain('a block of kind "textbook"');
+    expect(prompt).toContain("use the CBSE textbook's exact wording");
+    // In practice the idea counts, not the wording; the exam wording follows.
+    const practising = prompt.slice(prompt.indexOf('PART 2, PRACTISE'), prompt.indexOf('PART 3, QUIZ'));
+    expect(practising).toContain('an answer in their own words is right if the idea is right');
+    // Generous about wording, but not about answering a different question.
+    expect(practising).toContain('First check that it answers the question you just asked');
+    expect(practising).toContain('In your exam, write:');
+  });
+
+  it('greets once: the opening greeting is for a module opened for the first time', () => {
+    const prompt = buildTutorPrompt(base);
+    expect(prompt).toContain('Your opening turn, when the student opens a module for the first time');
+    expect(prompt).toContain('greet them only once, never twice');
   });
 
   it('sets a calm pace and teaches instead of reading', () => {

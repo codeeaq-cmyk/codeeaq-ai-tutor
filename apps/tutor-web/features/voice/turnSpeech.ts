@@ -10,6 +10,10 @@
 // Either way the student would sit through the same thing twice. So once a
 // whole paragraph has been said, a tool call ends the turn's speech, and a
 // paragraph that starts coming round again is cut where the repeat begins.
+//
+// Now and then it also reads out a tool call, or the app's reply to one,
+// instead of making it ("start_practice{} update_progress{goal:1...}"). That
+// is cut where it begins too.
 
 /** Where the turn's speech stops being heard. */
 export interface Cut {
@@ -75,6 +79,9 @@ function repeatStart(words: Word[]): number {
   return -1;
 }
 
+/** A tool call, or the app's reply to one, read out: "update_progress{goal:1", "response:whiteboard{ok:". */
+const TOOL_TEXT = /\b(?:[a-z]+_[a-z_]+|whiteboard)\s*\{|\bresponse\s*:\s*[a-z_]+\s*\{/i;
+
 const NOTHING = { play: [] };
 
 export class TurnSpeech<Chunk> {
@@ -124,6 +131,9 @@ export class TurnSpeech<Chunk> {
     if (this.stopped) return NOTHING;
     this.said += delta;
     this.marks.push({ chars: this.said.length, seconds: this.seconds });
+    // Not for the student's ears: what she was saying stops where it begins.
+    const tool = TOOL_TEXT.exec(this.said);
+    if (tool) return this.cutAt(tool.index, 0);
     // The last words of the paragraph can reach the transcript a moment after the tool call.
     if (this.afterTool) {
       const step = this.stopIfWhole();
@@ -136,11 +146,19 @@ export class TurnSpeech<Chunk> {
     // She is saying the paragraph again. The words arrive about in step with
     // the speech, so the repeat began about where the speech had got to when
     // the last word before it was transcribed.
-    const chars = words[again].at;
+    return this.cutAt(words[again].at, null);
+  }
+
+  /**
+   * Stops the turn's speech where the transcript reaches `chars`. The words arrive about in step
+   * with the speech, so that is about where the speech had got to when the transcript last stopped
+   * short of it. `ifFirst` is the cut when nothing came before it.
+   */
+  private cutAt(chars: number, ifFirst: number | null): Step<Chunk> {
     const before = this.marks.filter((mark) => mark.chars <= chars).at(-1);
     this.said = this.said.slice(0, chars).trimEnd();
     this.stopped = true;
-    return { play: [], over: { at: before?.seconds ?? null } };
+    return { play: [], over: { at: before?.seconds ?? ifFirst } };
   }
 
   /** The app has moved on from this turn: whatever more of it arrives is not to be heard. */

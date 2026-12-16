@@ -71,7 +71,14 @@ export async function flushSync(): Promise<void> {
   if (uid) await Promise.all(keys.map((key) => saveChapter(uid, key)));
 }
 
-async function fetchAccount(uid: string, phone: string): Promise<void> {
+/** How the student signs in, kept with their account so whoever runs Ceeq can tell who it is: a number, or a Google name and email. */
+export interface Contact {
+  phone: string;
+  name: string;
+  email: string;
+}
+
+async function fetchAccount(uid: string, contact: Contact): Promise<void> {
   const [record, chapters] = await Promise.all([getDoc(studentDoc(uid)), getDocs(collection(studentDoc(uid), "chapters"))]);
   if (uid !== current) return;
 
@@ -86,7 +93,11 @@ async function fetchAccount(uid: string, phone: string): Promise<void> {
 
   // Send back whatever this device has that the account does not. Not awaited by the caller's UI.
   void Promise.all([
-    setDoc(studentDoc(uid), { phone, lastSeenAt: Date.now(), ...(deviceProfileIsNewer ? { profile: readStoredProfile() } : {}) }, { merge: true }),
+    setDoc(
+      studentDoc(uid),
+      { ...Object.fromEntries(Object.entries(contact).filter(([, v]) => v)), lastSeenAt: Date.now(), ...(deviceProfileIsNewer ? { profile: readStoredProfile() } : {}) },
+      { merge: true },
+    ),
     ...stale.map((key) => saveChapter(uid, key)),
   ]).catch((err: unknown) => console.warn("The account was not brought up to date:", err));
 }
@@ -97,7 +108,7 @@ async function fetchAccount(uid: string, phone: string): Promise<void> {
  * otherwise `onReady` is called when their data has arrived (or could not be
  * fetched, in which case they start from what the device has).
  */
-export function startSync(uid: string, phone: string, onReady: () => void): boolean {
+export function startSync(uid: string, contact: Contact, onReady: () => void): boolean {
   current = uid;
   adoptDeviceProfile();
   adoptDeviceProgress();
@@ -110,7 +121,7 @@ export function startSync(uid: string, phone: string, onReady: () => void): bool
     onReady();
   };
   const timeout = setTimeout(ready, FIRST_LOAD_TIMEOUT_MS);
-  fetchAccount(uid, phone)
+  fetchAccount(uid, contact)
     .catch((err: unknown) => console.warn("Could not fetch the account's progress:", err))
     .finally(() => {
       clearTimeout(timeout);

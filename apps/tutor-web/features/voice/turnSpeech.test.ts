@@ -113,6 +113,27 @@ describe("TurnSpeech", () => {
     expect(turn.over).toBe(false);
   });
 
+  it("cuts her speech where she starts reading out a tool call", () => {
+    const turn = new TurnSpeech<string>();
+    const { over } = say(turn, "What happens to the coal? start_practice{} update_progress{goal:1,status:learning} You are thinking of current.", "a");
+    // Cut where the tool call began: after the five words before it, half a second each.
+    expect(over).toEqual({ at: 2.5 });
+    expect(turn.caption).toBe("What happens to the coal?");
+    expect(turn.audio("more", 0.5)).toEqual({ play: [] });
+  });
+
+  it("cuts the app's reply to a tool call read out at the very start", () => {
+    const turn = new TurnSpeech<string>();
+    expect(say(turn, "response:whiteboard{ok: true} You have a good point!", "a").over).toEqual({ at: 0 });
+    expect(turn.caption).toBe("");
+  });
+
+  it("does not take ordinary speech about the board for a tool call", () => {
+    const turn = new TurnSpeech<string>();
+    const text = "Look at the whiteboard: we write the reactants on the left. Your response is a good one, so let us go on.";
+    expect(say(turn, text, "a").over).toBeUndefined();
+  });
+
   it("starts each turn afresh", () => {
     const turn = new TurnSpeech<string>();
     say(turn, PARAGRAPH, "a");

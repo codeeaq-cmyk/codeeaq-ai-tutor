@@ -13,15 +13,18 @@ function renderLatex(latex: string, displayMode: boolean): string {
 // Commands models write that KaTeX doesn't know. A fresh copy each time, as KaTeX may add to it.
 const MACROS = { "\\Ohm": "\\Omega", "\\ohm": "\\Omega" };
 
-/** A standalone formula. With `at`, it comes up at that moment (see reveal.ts). */
+/** How long a standalone formula takes to write; reveal.ts gives it a little more. */
+export const FORMULA_MS = 600;
+
+/** A standalone formula. With `at`, it is written out from left to right from that moment (see reveal.ts). */
 export const MathBlock = memo(function MathBlock({ latex, at }: { latex: string; at?: number }) {
+  // Safe: KaTeX output with trust disabled (see above).
+  const html = { __html: renderLatex(latex, true) };
+  if (at === undefined) return <div className="overflow-x-auto py-1 text-lg" dangerouslySetInnerHTML={html} />;
   return (
-    <div
-      className={`overflow-x-auto py-1 text-lg ${at === undefined ? "" : "ink-rise"}`}
-      style={at === undefined ? undefined : startAt(at)}
-      // Safe: KaTeX output with trust disabled (see above).
-      dangerouslySetInnerHTML={{ __html: renderLatex(latex, true) }}
-    />
+    <div className="overflow-x-auto py-1 text-center text-lg">
+      <span className="ink-word" style={{ ...startAt(at), "--dur": `${FORMULA_MS}ms` } as CSSProperties} dangerouslySetInnerHTML={html} />
+    </div>
   );
 });
 

@@ -15,15 +15,21 @@
 // a new token (see `reconnect`); the app using this hook says what the Ceeq
 // on it must be told (see `CarryOver`).
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GoogleGenAI, type LiveServerMessage, type Session } from "@google/genai";
 import type { StartVoiceResponse } from "@codeeaq/shared-types";
+import { HeardFeed, SpeechClock } from "./spoken";
 import { endsSentence, pauseNear, TurnSpeech, type Cut } from "./turnSpeech";
 
 export type VoiceStatus = "idle" | "connecting" | "live" | "paused" | "error";
 export type VoiceActivity = "idle" | "listening" | "thinking" | "speaking";
 
-export type ToolHandler = (name: string, args: Record<string, unknown>) => Record<string, unknown>;
+/** What the app knows of the moment a tool is called. */
+export interface ToolContext {
+  /** What the student has said or typed since her last turn ended: what an answer she records rests on. */
+  heard: string;
+}
+export type ToolHandler = (name: string, args: Record<string, unknown>, context: ToolContext) => Record<string, unknown>;
 
 interface Options {
   getToken: () => Promise<StartVoiceResponse>;
@@ -50,6 +56,8 @@ interface Options {
    * paused (or, for "closing", left to run until the connection ends).
    */
   onSilence?: (why: "no-reply" | "stuck" | "closing" | "closed", attempt: number) => boolean;
+  /** The tutor's name, for the messages the student sees. It may change during a lesson. */
+  name?: string;
 }
 
 /** What a new connection is told so that the lesson can carry on over it. Ceeq remembers nothing of the old one. */
@@ -94,20 +102,29 @@ const BARGE_IN_RMS = 0.045;
 const VOICE_HANG_MS = 900;
 /** How often the lesson is checked for a turn that never ended or a reply that never came. */
 const WATCH_MS = 500;
+/** How often what the student has heard of her is worked out, for the board to draw in step with it. */
+const HEARD_MS = 120;
 /**
  * Her speech arrives in a steady stream, followed at once by word that it has
  * all come. If a turn is still open and nothing has come for this long, the
  * service has abandoned the reply, and the connection with it.
  */
 const STALLED_MS = 4000;
-/** How long Ceeq may stay silent when she is due to speak before something is done about it. */
-const NO_REPLY_MS = 10_000;
 /**
- * After a tool call is answered the service sends something within two
- * seconds: more speech, another call, or word that her speech has all arrived
- * (when the call came after it). Silence this long means the connection is dead.
+ * How long Ceeq may stay silent when she is due to speak before something is
+ * done about it. With the full lesson instructions her first words can take
+ * up to about 17 seconds to come; prompting her sooner cuts off a reply that
+ * is on its way, and she starts again from nothing.
  */
-const STUCK_MS = 3500;
+const NO_REPLY_MS = 18_000;
+/**
+ * After a tool call is answered the service usually sends something within
+ * two seconds (more speech, another call, or word that her speech has all
+ * arrived), but up to about ten when the call drew a lot on the board.
+ * Silence this long means the connection is dead. Any shorter, and a working
+ * connection is thrown away for a new one, which is just as slow to start.
+ */
+const STUCK_MS = 10_000;
 /** Speech that arrives this long after the app moved on, with the old turn never closed, belongs to the new turn. */
 const MOVED_ON_MS = 1500;
 /** The loudness of her speech is noted at this resolution, for finding pauses. */
@@ -123,7 +140,11 @@ interface Piece {
   toSeconds: number;
 }
 
-export function useCeeqVoice({ getToken, onToolCall, onTurnEnd, onStudentInput, onSilence }: Options) {
+export function useCeeqVoice({ getToken, onToolCall, onTurnEnd, onStudentInput, onSilence, name = "Ceeq" }: Options) {
+  const nameRef = useRef(name);
+  useEffect(() => {
+    nameRef.current = name;
+  }, [name]);
   const [status, setStatus] = useState<VoiceStatus>("idle");
   const [activity, setActivity] = useState<VoiceActivity>("idle");
   const [micOn, setMicOn] = useState(false);
@@ -250,6 +271,9 @@ export function useCeeqVoice({ getToken, onToolCall, onTurnEnd, onStudentInput, 
   const getSpeech = useCallback(() => (speechRef.current ??= new TurnSpeech<Float32Array>()), []);
   const piecesRef = useRef<Piece[]>([]);
   const turnSecondsRef = useRef(0);
+  // What the student has heard of her so far, for the board to draw in step with it (see spoken.ts).
+  const clock = useMemo(() => new SpeechClock(), []);
+  const spoken = useMemo(() => new HeardFeed(), []);
   const levelsRef = useRef<number[]>([]);
   const levelRestRef = useRef({ sum: 0, count: 0 });
 
@@ -300,6 +324,7 @@ export function useCeeqVoice({ getToken, onToolCall, onTurnEnd, onStudentInput, 
   }, []);
 
   const stopPlayback = useCallback(() => {
+    if (playCtxRef.current) clock.stop(playCtxRef.current.currentTime);
     sourcesRef.current.forEach((src) => {
       try {
         src.stop();
@@ -312,7 +337,7 @@ export function useCeeqVoice({ getToken, onToolCall, onTurnEnd, onStudentInput, 
     midTurnRef.current = false;
     nextStartRef.current = playCtxRef.current?.currentTime ?? 0;
     setSpeaking(false);
-  }, [setSpeaking]);
+  }, [clock, setSpeaking]);
 
   /** Queues audio to play right after whatever is already queued. */
   const schedule = useCallback(
@@ -335,14 +360,17 @@ export function useCeeqVoice({ getToken, onToolCall, onTurnEnd, onStudentInput, 
       src.start(startAt);
       nextStartRef.current = startAt + buffer.duration;
       sourcesRef.current.push(src);
-      if (toSeconds > fromSeconds) piecesRef.current.push({ src, startAt, duration: buffer.duration, fromSeconds, toSeconds });
+      if (toSeconds > fromSeconds) {
+        piecesRef.current.push({ src, startAt, duration: buffer.duration, fromSeconds, toSeconds });
+        clock.queued(startAt, buffer.duration, fromSeconds, toSeconds);
+      }
       setSpeaking(true);
       src.onended = () => {
         sourcesRef.current = sourcesRef.current.filter((s) => s !== src);
         if (sourcesRef.current.length === 0) setSpeaking(false);
       };
     },
-    [ensurePlayback, setSpeaking],
+    [clock, ensurePlayback, setSpeaking],
   );
 
   /** How much queued speech the student has yet to hear. */
@@ -392,8 +420,9 @@ export function useCeeqVoice({ getToken, onToolCall, onTurnEnd, onStudentInput, 
       }
     }
     piecesRef.current = kept;
+    clock.cut(seconds);
     if (cutAt !== null) nextStartRef.current = Math.max(ctx.currentTime, cutAt);
-  }, []);
+  }, [clock]);
 
   // ---------- Idle pause ----------
 
@@ -481,6 +510,8 @@ export function useCeeqVoice({ getToken, onToolCall, onTurnEnd, onStudentInput, 
       }
       if (calls?.length) {
         startedAnyway();
+        // What the call puts on the board goes with the speech that follows it, unless this turn's speech has begun.
+        clock.toolCall(newTurnRef.current || !getSpeech().spoken);
         serverTurnOpenRef.current = true;
         lastServerAtRef.current = Date.now();
         const step = getSpeech().toolCall();
@@ -488,7 +519,7 @@ export function useCeeqVoice({ getToken, onToolCall, onTurnEnd, onStudentInput, 
         const functionResponses = calls.map((call) => {
           let response: Record<string, unknown>;
           try {
-            response = toolRef.current(call.name ?? "", (call.args ?? {}) as Record<string, unknown>);
+            response = toolRef.current(call.name ?? "", (call.args ?? {}) as Record<string, unknown>, { heard: heardRef.current });
           } catch (err) {
             console.error(`Tool ${call.name} failed:`, err);
             response = { ok: false, error: "The app could not apply that." };
@@ -558,6 +589,7 @@ export function useCeeqVoice({ getToken, onToolCall, onTurnEnd, onStudentInput, 
           levelsRef.current = [];
           levelRestRef.current = { sum: 0, count: 0 };
           turnSecondsRef.current = 0;
+          clock.begin();
           showCaption(speech.caption);
         }
         if (speech.over) continue;
@@ -571,7 +603,10 @@ export function useCeeqVoice({ getToken, onToolCall, onTurnEnd, onStudentInput, 
       if (spokenDelta) {
         const speech = getSpeech();
         const step = speech.text(spokenDelta);
-        if (!speech.over || step.over) showCaption(speech.caption);
+        if (!speech.over || step.over) {
+          showCaption(speech.caption);
+          clock.said(speech.caption, turnSecondsRef.current);
+        }
         if (step.over) endSpeech(step.over);
       }
 
@@ -594,7 +629,7 @@ export function useCeeqVoice({ getToken, onToolCall, onTurnEnd, onStudentInput, 
         speech.endTurn();
       }
     },
-    [completeTurn, endSpeech, expectReply, getSpeech, playSpeech, prepare, setHeard, showCaption, startedAnyway, stopPlayback, touch],
+    [clock, completeTurn, endSpeech, expectReply, getSpeech, playSpeech, prepare, setHeard, showCaption, startedAnyway, stopPlayback, touch],
   );
 
   // ---------- Mic (hands-free) ----------
@@ -799,7 +834,7 @@ export function useCeeqVoice({ getToken, onToolCall, onTurnEnd, onStudentInput, 
       const quietFor = drainedAtRef.current === null ? 0 : now - drainedAtRef.current;
 
       const giveUp = () => {
-        setError("Ceeq stopped responding. Press Start to carry on.");
+        setError(`${nameRef.current} stopped responding. Press Start to carry on.`);
         pauseRef.current();
       };
       if (serverTurnOpenRef.current && !turnEndedRef.current && awaitedBegunRef.current && !heldRef.current && now - lastServerAtRef.current > STALLED_MS) {
@@ -830,6 +865,16 @@ export function useCeeqVoice({ getToken, onToolCall, onTurnEnd, onStudentInput, 
     return () => clearInterval(timer);
   }, [status, completeTurn, remainingMs]);
 
+  // Where her speech has got to, for the board to follow.
+  useEffect(() => {
+    if (status !== "live") return;
+    const timer = setInterval(() => {
+      const now = playCtxRef.current?.currentTime ?? 0;
+      spoken.set({ turn: clock.turn, text: clock.heardAt(now), playing: speakingRef.current, toolTurn: clock.toolTurn });
+    }, HEARD_MS);
+    return () => clearInterval(timer);
+  }, [status, clock, spoken]);
+
   // While the mic is not feeding the service, silence is sent in its place (see HUSH_MS).
   useEffect(() => {
     if (status !== "live") return;
@@ -853,7 +898,7 @@ export function useCeeqVoice({ getToken, onToolCall, onTurnEnd, onStudentInput, 
       const failed = new Promise<never>((_, reject) => {
         fail = reject;
       });
-      const timer = setTimeout(() => fail(new Error("Ceeq's voice took too long to connect.")), CONNECT_TIMEOUT_MS);
+      const timer = setTimeout(() => fail(new Error(`${nameRef.current}'s voice took too long to connect.`)), CONNECT_TIMEOUT_MS);
       try {
         const { token, model } = await Promise.race([takeToken(), failed]);
         const ai = new GoogleGenAI({ apiKey: token, httpOptions: { apiVersion: "v1alpha" } });
@@ -866,11 +911,11 @@ export function useCeeqVoice({ getToken, onToolCall, onTurnEnd, onStudentInput, 
             onerror: (e) => {
               if (stale() || link.dropped) return;
               console.error("Voice error:", e);
-              if (!link.open) fail(new Error("Ceeq's voice could not connect."));
+              if (!link.open) fail(new Error(`${nameRef.current}'s voice could not connect.`));
             },
             onclose: () => {
               if (stale() || link.dropped) return;
-              if (!link.open) return fail(new Error("Ceeq's voice could not connect."));
+              if (!link.open) return fail(new Error(`${nameRef.current}'s voice could not connect.`));
               // The app is asked to carry the lesson on over a new connection. If it cannot, the lesson is paused.
               sessionRef.current = null;
               if (silenceRef.current?.("closed", 1)) return;
@@ -967,7 +1012,7 @@ export function useCeeqVoice({ getToken, onToolCall, onTurnEnd, onStudentInput, 
       } catch (err) {
         if (generation !== generationRef.current) return;
         console.error("Voice connection failed:", err);
-        setError(`${err instanceof Error ? err.message.replace(/\.$/, "") : "Could not start Ceeq's voice"}. Press Start to try again.`);
+        setError(`${err instanceof Error ? err.message.replace(/\.$/, "") : `Could not start ${nameRef.current}'s voice`}. Press Start to try again.`);
         setStatus("error");
       } finally {
         if (startingRef.current === generation) startingRef.current = null;
@@ -1022,7 +1067,7 @@ export function useCeeqVoice({ getToken, onToolCall, onTurnEnd, onStudentInput, 
       openSession(start, generation).catch((err: unknown) => {
         if (generation !== generationRef.current) return;
         console.error("Voice reconnection failed:", err);
-        setError("Ceeq's connection dropped. Press Start to carry on.");
+        setError(`${nameRef.current}'s connection dropped. Press Start to carry on.`);
         pauseRef.current();
       });
       return true;
@@ -1137,6 +1182,8 @@ export function useCeeqVoice({ getToken, onToolCall, onTurnEnd, onStudentInput, 
     isHearingVoice: () => micStreamRef.current !== null && Date.now() - loudAtRef.current < VOICE_HANG_MS,
     /** The last thing Ceeq said, for use outside render. */
     lastWords: () => captionRef.current,
+    /** What the student has heard of her so far, as it plays. */
+    spoken,
     remainingMs,
     hold,
     release,

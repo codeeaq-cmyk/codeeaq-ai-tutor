@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { emptyModuleProgress, markMissed, type ModulePlan, type ModuleProgress } from "@codeeaq/shared-types";
+import { emptyModuleProgress, markMissed, type BoardState, type ModulePlan, type ModuleProgress } from "@codeeaq/shared-types";
 import {
+  askedOnBoard,
+  BOARD_BEHIND,
+  CARRY_ON,
   carryOnLimit,
+  carryOnPrompt,
+  endsOnQuestion,
   carryOverNote,
   checkIn,
   Evidence,
@@ -33,17 +38,19 @@ describe("startingMode", () => {
 });
 
 describe("openingFor", () => {
-  it("opens a new module with the explanation and no questions", () => {
+  it("opens a new module with the explanation, and no question in the opening turn", () => {
     const opening = openingFor(plan, undefined);
     expect(opening).toContain("Start with part 1, explaining");
-    expect(opening).toContain("Do not ask them anything");
+    expect(opening).toContain("Do not ask them anything in this opening turn");
   });
 
   it("resumes a half-explained module where the explanation stopped", () => {
     const opening = openingFor(plan, { ...fresh, goals: ["learning", "todo"] });
     expect(opening).toContain("You had not finished explaining it");
     expect(opening).toContain("1. State the law — learning; 2. Calculate resistance — todo");
-    expect(opening).toContain("Do not ask them anything");
+    expect(opening).toContain("Do not ask them anything in this turn");
+    // The welcome back replaces the opening greeting: without this she gives both.
+    expect(opening).toContain("this takes the place of your opening greeting: greet them only this once");
   });
 
   it("resumes practice when the explanation was already finished", () => {
@@ -65,7 +72,7 @@ describe("openingFor", () => {
     const opening = openingFor(plan, { ...fresh, explained: true, goals: ["understood", "learning"] }, Date.now(), "explain");
     expect(opening).toContain("has asked to hear the explanation again before practising");
     expect(opening).toContain("Start with part 1, explaining");
-    expect(opening).toContain("Do not ask them anything until you start practice");
+    expect(opening).toContain("still checking each goal with one question");
   });
 
   it("opens as usual when the part chosen is the one already reached", () => {
@@ -122,6 +129,22 @@ describe("a replaced connection", () => {
     expect(note).toContain("You are in part 1, explaining");
     expect(note).toContain("The last thing you said to the student follows this note.");
     expect(note).toContain("Say nothing more until you are asked to carry on.");
+  });
+
+  it("has her wait for the answer to a question she had asked while explaining", () => {
+    const note = carryOverNote(plan, halfway, { at: "explain", asking: true }, true);
+    expect(note).toContain("You had just asked the student a question, and are waiting for their answer");
+    expect(note).not.toContain("Say nothing more until you are asked to carry on.");
+    expect(handoverPrompt({ at: "explain", asking: true }, "Meera")).toContain("ask again, in your own words, the question that was waiting");
+  });
+
+  it("tells a tutor connected afresh how the student has answered so far", () => {
+    const note = carryOverNote(plan, halfway, { at: "explain" }, true, undefined, [
+      { goal: 0, correct: true },
+      { goal: 1, correct: false, mistake: "mixed up volts and amps" },
+    ]);
+    expect(note).toContain("How the student answered your questions so far: goal 1: right; goal 2: not yet (mixed up volts and amps).");
+    expect(carryOverNote(plan, halfway, { at: "explain" }, true)).not.toContain("How the student answered");
   });
 
   it("has her wait for the answer to the practice question she had asked", () => {
@@ -208,11 +231,44 @@ describe("Evidence", () => {
     evidence.studentSpoke();
     expect(evidence.practised).toBe(true);
   });
+
+  it("marks the same answer, word for word, only once", () => {
+    const evidence = new Evidence();
+    const answer = "I think the current is the charge that flows each second.";
+    expect(evidence.givenBefore(answer)).toBe(false);
+    expect(evidence.givenBefore(answer)).toBe(true);
+    // Case, spacing and punctuation make no difference.
+    expect(evidence.givenBefore("  i think the CURRENT is the charge that flows each second ")).toBe(true);
+    expect(evidence.givenBefore("I think the current is what flows each second.")).toBe(false);
+    // Short answers come round again by chance, and nothing said is no answer at all.
+    expect(evidence.givenBefore("Yes.")).toBe(false);
+    expect(evidence.givenBefore("Yes.")).toBe(false);
+    expect(evidence.givenBefore("B) Reduction")).toBe(false);
+    expect(evidence.givenBefore("B) Reduction")).toBe(false);
+    expect(evidence.givenBefore("")).toBe(false);
+  });
+});
+
+describe("a board that has fallen behind", () => {
+  it("asks for the board to be brought up to date once turns pass with nothing written", () => {
+    expect(carryOnPrompt(0)).toBe(CARRY_ON);
+    expect(carryOnPrompt(1)).toBe(CARRY_ON);
+    const behind = carryOnPrompt(2);
+    expect(behind.startsWith("(Carry on:")).toBe(true);
+    expect(behind).toContain(BOARD_BEHIND);
+    expect(behind.endsWith("textbook note.)")).toBe(true);
+    expect(behind.match(/\(/g)).toHaveLength(1);
+  });
+
+  it("says what to write, not what to keep quiet about", () => {
+    expect(BOARD_BEHIND).toContain("call whiteboard");
+    expect(BOARD_BEHIND).not.toMatch(/aloud|mention|never/i);
+  });
 });
 
 describe("carryOnLimit", () => {
   it("allows more prompts for modules with more goals", () => {
-    expect(carryOnLimit(2)).toBe(14);
+    expect(carryOnLimit(2)).toBe(20);
     expect(carryOnLimit(4)).toBeGreaterThan(carryOnLimit(2));
   });
 });
@@ -244,5 +300,61 @@ describe("the student out of view", () => {
     const practising = welcomeBack(200_000, "practice", true);
     expect(practising).toContain("left the lesson for another app for about 3 minutes");
     expect(practising).toContain("put it to them again");
+  });
+});
+
+describe("asking the student while explaining", () => {
+  const board = (blocks: BoardState["blocks"]): BoardState => ({ blocks, highlight: null });
+
+  it("waits for an answer to a question put on the board", () => {
+    expect(askedOnBoard(board([]), { add: [{ kind: "callout", id: "q1", tone: "question", text: "Why does the bulb glow?" }] })).toBe("check");
+    expect(askedOnBoard(board([]), { add: [{ kind: "choice", id: "c1", text: "Which unit?", options: ["volt", "ohm"] }] })).toBe("check");
+  });
+
+  it("does not take other blocks, or a question sent again unchanged, for a new question", () => {
+    const question = { kind: "callout", id: "q1", tone: "question", text: "Why does the bulb glow?" } as const;
+    expect(askedOnBoard(board([]), { add: [{ kind: "callout", id: "p", tone: "problem", text: "Why is the phone hot?" }] })).toBeNull();
+    expect(askedOnBoard(board([]), { add: [{ kind: "heading", id: "h", text: "Current" }] })).toBeNull();
+    expect(askedOnBoard(board([question]), { add: [question, { kind: "notes", id: "n", points: ["Current is flow."] }] })).toBeNull();
+    expect(askedOnBoard(board([question]), { add: [{ ...question, text: "So why does it glow?" }] })).toBe("check");
+  });
+
+  it("knows a turn that ends on a question", () => {
+    expect(endsOnQuestion("So, what do you think happens next?")).toBe(true);
+    expect(endsOnQuestion('Can you guess?" ')).toBe(true);
+    expect(endsOnQuestion("So what is moving? Tiny charges.")).toBe(false);
+    expect(endsOnQuestion("")).toBe(false);
+  });
+
+  it("waits on a question followed by a word of encouragement, or cut off by a dash", () => {
+    expect(endsOnQuestion("What do you think is happening to it? Any guess is absolutely fine!")).toBe(true);
+    expect(endsOnQuestion("What would happen to the zinc? Tell me in your own words.")).toBe(true);
+    expect(endsOnQuestion("Why does it fizz? Take a guess. No pressure!")).toBe(true);
+    expect(endsOnQuestion("Does adding oxygen remove rust, or make it form?—")).toBe(true);
+    expect(endsOnQuestion("Which gas is given off? …")).toBe(true);
+    // A question put to the student, with a short hint after it.
+    expect(endsOnQuestion("Can you tell me what the reactants are in this case? Reactants are the substances that start the reaction.")).toBe(true);
+    expect(endsOnQuestion("Can you tell me what the reactants are? " + "She goes on and on about something else entirely. ".repeat(3))).toBe(false);
+    // What follows the question answers it, or moves on: no wait.
+    expect(endsOnQuestion("Why does it fizz? Because a gas is given off. Let us see which gas.")).toBe(false);
+    expect(endsOnQuestion("What is a guess worth? Nothing, until you test it in the lab and write down every single result you see.")).toBe(false);
+  });
+
+  it("does not wait on a question that asks nothing of the student", () => {
+    for (const filler of [
+      "The strong acid wins. Does that make a little more sense?",
+      "Good. How about we look at another example?",
+      "Shall we go on?",
+      "You see how the properties shift depending on who wins?",
+      "It is the same idea, right?",
+      "Ready? Let's begin.",
+      "Are you with me?",
+    ]) {
+      expect(endsOnQuestion(filler), filler).toBe(false);
+    }
+    // A real question after a filler one still counts.
+    expect(endsOnQuestion("Does that make sense? Now, why do you think the bulb glows?")).toBe(true);
+    expect(endsOnQuestion("Can you think of a substance that is neutral?")).toBe(true);
+    expect(endsOnQuestion("What should we find first?")).toBe(true);
   });
 });

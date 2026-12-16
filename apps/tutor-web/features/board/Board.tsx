@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { BoardBlock, BoardBlockKind, BoardState, CalloutTone } from "@codeeaq/shared-types";
+import type { BoardBlock, BoardState, CalloutTone } from "@codeeaq/shared-types";
+import { ChartFigure } from "./ChartFigure";
 import { Diagram, Graph, NumberLine } from "./Figures";
 import { MathBlock, MathText } from "./MathText";
 import { CHOICE_MS, drawTimes, ROW_MS, startAt, writeMs } from "./reveal";
@@ -9,14 +10,14 @@ import { Flow, Labelled, Panels } from "./Scenes";
 
 const CALLOUT: Record<CalloutTone, { label: string; className: string }> = {
   why: { label: "Why this matters", className: "border-accent bg-accent-soft" },
+  problem: { label: "The problem", className: "border-(--ink-red) bg-[color-mix(in_oklab,var(--ink-red)_7%,transparent)]" },
+  apply: { label: "Using it", className: "border-(--ink-green) bg-[color-mix(in_oklab,var(--ink-green)_8%,transparent)]" },
   tip: { label: "Tip", className: "border-(--ink-blue) bg-[color-mix(in_oklab,var(--ink-blue)_8%,transparent)]" },
   remember: { label: "Remember", className: "border-(--ink-amber) bg-[color-mix(in_oklab,var(--ink-amber)_10%,transparent)]" },
   example: { label: "Example", className: "border-(--ink-green) bg-[color-mix(in_oklab,var(--ink-green)_8%,transparent)]" },
   question: { label: "Your turn", className: "border-accent bg-accent-soft" },
 };
 
-/** What is written goes down the left of a wide board; what is drawn, down the right. */
-const DRAWN: ReadonlySet<BoardBlockKind> = new Set(["table", "number_line", "graph", "diagram", "panels", "flow", "labelled"]);
 
 const LETTERS = ["A", "B", "C", "D"];
 
@@ -147,6 +148,34 @@ function Block({ block, at, kept, onAnswer }: { block: BoardBlock; at: number; k
         </div>
       );
     }
+    case "textbook": {
+      // The textbook's words, under the notes: each term in blue, its definition after it.
+      const starts = lineTimes(block.points, kept, kept ? at : at + 250);
+      return (
+        <div className="rounded-r-2xl border-l-4 border-(--ink-blue) bg-[color-mix(in_oklab,var(--ink-blue)_6%,transparent)] px-4 py-3">
+          <div className={`mb-1.5 text-base font-bold text-(--ink-blue) ${kept ? "" : "ink-fade"}`} style={kept ? undefined : startAt(at)}>
+            Textbook words
+          </div>
+          <ul className="space-y-2 text-lg leading-snug sm:text-xl">
+            {block.points.map((point, i) => {
+              const split = point.match(/^([^:]{1,48}):\s*(.+)$/);
+              return (
+                <li key={i} className={starts[i] === undefined ? "" : "ink-fade"} style={starts[i] === undefined ? undefined : startAt(starts[i])}>
+                  {split ? (
+                    <>
+                      <span className="font-bold text-(--ink-blue)">{split[1].trim()}: </span>
+                      <MathText text={split[2].trim()} at={starts[i]} />
+                    </>
+                  ) : (
+                    <MathText text={point} at={starts[i]} />
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      );
+    }
     case "callout": {
       const style = CALLOUT[block.tone];
       return (
@@ -196,6 +225,8 @@ function Block({ block, at, kept, onAnswer }: { block: BoardBlock; at: number; k
       return <Flow block={block} at={at} />;
     case "labelled":
       return <Labelled block={block} at={at} />;
+    case "chart":
+      return <ChartFigure block={block} at={at} />;
     case "choice":
       return <Choice block={block} at={at} onAnswer={onAnswer} />;
   }
@@ -211,8 +242,8 @@ function Drawn({ block, at, kept, onAnswer }: { block: BoardBlock; at: number; k
   return <Block block={block} at={start} kept={kept} onAnswer={onAnswer} />;
 }
 
-/** How many columns the board has room for, at its zoom. */
-function useColumns(zoom: number) {
+/** Whether the board has room, at its zoom, for the lesson's path beside its page. */
+function useRoomBeside(zoom: number) {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   useEffect(() => {
@@ -223,16 +254,16 @@ function useColumns(zoom: number) {
     return () => observer.disconnect();
   }, []);
   const room = width / zoom;
-  return { ref, columns: room >= 1180 ? 3 : room >= 760 ? 2 : 1 };
+  return { ref, beside: room >= 1100 };
 }
 
 /**
  * The whiteboard. Blocks are written and drawn one after another as they
  * arrive; while the lesson is `paused` the drawing stands still with Ceeq's
- * voice. On a wide board what is written goes down the left and what is drawn
- * down the right, with the lesson's path (`agenda`) beside them. `hand` writes
- * it in handwriting. `onAnswer`, while the student can answer, takes a tapped
- * answer to a question on the board.
+ * voice. It is one page, read from top to bottom: each drawing across it, and
+ * what explains it under it, with the lesson's path (`agenda`) beside it when
+ * there is room. `hand` writes it in handwriting. `onAnswer`, while the student
+ * can answer, takes a tapped answer to a question on the board.
  */
 export function Board({
   board,
@@ -251,7 +282,7 @@ export function Board({
   agenda?: ReactNode;
   onAnswer?: (answer: string) => void;
 }) {
-  const { ref, columns } = useColumns(zoom);
+  const { ref, beside } = useRoomBeside(zoom);
   const lastId = board.blocks.at(-1)?.id;
 
   // Follow the newest writing, or the block Ceeq is pointing at.
@@ -261,13 +292,11 @@ export function Board({
   }, [lastId, board.blocks.length, board.highlight]);
 
   const times = drawTimes(board);
-  const order = new Map(board.blocks.map((b, i) => [b.id, i]));
   const place = (block: BoardBlock) => (
     <div
       // A block that is replaced gets a new key, and so is drawn afresh.
       key={`${block.id}:${board.born?.[block.id] ?? 0}`}
       id={`block-${block.id}`}
-      style={columns === 1 ? { order: order.get(block.id) } : undefined}
       className={`@container scroll-m-24 rounded-2xl transition duration-300 ${
         board.highlight === block.id ? "bg-[rgb(186_226_255/0.3)] shadow-[0_0_0_3px_rgb(96_178_250/0.55)]" : ""
       } ${block.kind === "heading" ? "" : "px-1.5 py-0.5"}`}
@@ -276,8 +305,6 @@ export function Board({
     </div>
   );
 
-  const written = board.blocks.filter((b) => !DRAWN.has(b.kind));
-  const drawn = board.blocks.filter((b) => DRAWN.has(b.kind));
   const path = agenda && <div className="ink-fade">{agenda}</div>;
 
   return (
@@ -294,24 +321,9 @@ export function Board({
             <div className="max-w-sm text-xl text-muted">{empty}</div>
           </div>
         ) : (
-          // The same two columns at every width, so that a block is never put on the board twice
-          // (and drawn again from the start) when the width changes: on a narrow board they
-          // step aside and the blocks go down it in the order they came.
-          <div
-            className={
-              columns === 1
-                ? "mx-auto flex max-w-3xl flex-col gap-6 px-5 py-6 sm:px-8 sm:py-8"
-                : `mx-auto grid max-w-384 items-start gap-x-12 px-8 py-8 xl:px-12 ${
-                    columns === 3 ? "grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)_15rem]" : "grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]"
-                  }`
-            }
-          >
-            <div className={columns === 1 ? "contents" : "flex min-w-0 flex-col gap-6"}>{written.map(place)}</div>
-            <div className={columns === 1 ? "contents" : "flex min-w-0 flex-col gap-8"}>
-              {columns === 2 && path}
-              {drawn.map(place)}
-            </div>
-            {columns === 3 && <div className="sticky top-6">{path}</div>}
+          <div className={beside ? "mx-auto grid max-w-6xl grid-cols-[minmax(0,1fr)_15rem] items-start gap-x-12 px-8 py-8 xl:px-12" : "mx-auto max-w-4xl px-5 py-6 sm:px-8 sm:py-8"}>
+            <div className="flex min-w-0 flex-col gap-6">{board.blocks.map(place)}</div>
+            {beside && <div className="sticky top-6">{path}</div>}
           </div>
         )}
       </div>

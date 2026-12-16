@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Geist_Mono, Kalam, Plus_Jakarta_Sans } from "next/font/google";
+import { Geist_Mono, Kalam, Plus_Jakarta_Sans, Shantell_Sans } from "next/font/google";
 import "katex/dist/katex.min.css";
 import { AuthGate } from "@/features/auth/AuthGate";
 import { LOGO_APPLE, LOGO_PNG, LOGO_SRC } from "@/lib/brand";
@@ -16,6 +16,15 @@ const hand = Kalam({
   variable: "--font-hand",
   weight: ["400", "700"],
   subsets: ["latin", "latin-ext", "devanagari"],
+});
+
+// The teacher's board writes in Shantell Sans at its most informal (Kalam stands in for Hindi and Marathi).
+// It is fetched only when a lesson's board needs it.
+const boardHand = Shantell_Sans({
+  variable: "--font-shantell",
+  subsets: ["latin", "latin-ext"],
+  axes: ["INFM"],
+  preload: false,
 });
 
 const geistMono = Geist_Mono({
@@ -44,7 +53,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${jakarta.variable} ${hand.variable} ${geistMono.variable} h-full`}>
+    <html lang="en" className={`${jakarta.variable} ${hand.variable} ${boardHand.variable} ${geistMono.variable} h-full`}>
       <body className="min-h-full">
         <AuthGate>{children}</AuthGate>
       </body>

@@ -7,6 +7,12 @@ describe("plain", () => {
     expect(plain("Costs $5")).toBe("Costs $5");
   });
 
+  it("shows a symbol written without its dollar signs as the symbol", () => {
+    expect(plain("\\pi")).toBe("π");
+    expect(plain("angle \\theta")).toBe("angle θ");
+    expect(plain("\\unknown stays")).toBe("\\unknown stays");
+  });
+
   it("writes powers, signs and symbols in plain characters", () => {
     expect(plain("$x^2 + 5x + 6 = 0$")).toBe("x² + 5x + 6 = 0");
     expect(plain("Multiply to give $6$ (since $1 \\times 6$)")).toBe("Multiply to give 6 (since 1 × 6)");
@@ -25,6 +31,13 @@ describe("plain", () => {
     expect(plain("$H_2O$ and $R_{total}$")).toBe("H₂O and Rtotal");
     // A power that has no raised characters of its own keeps its caret.
     expect(plain("$x^{n+1}$ and $e^{kt}$ and $2^{x - y}$")).toBe("xⁿ⁺¹ and e^kt and 2^(x − y)");
+  });
+
+  it("writes the signs science lessons use", () => {
+    expect(plain("$\\frac{1}{R_{eq}} = \\frac{1}{R_1} + \\frac{1}{R_2} + \\dots$")).toBe("1/Req = 1/R₁ + 1/R₂ + …");
+    expect(plain("$CaCO_3 \\xrightarrow{\\text{heat}} CaO + CO_2 \\uparrow$")).toBe("CaCO₃ →(heat) CaO + CO₂ ↑");
+    expect(plain("$\\eta = 80\\%$ and $V \\propto I$")).toBe("η = 80% and V ∝ I");
+    expect(plain("$\\vec{F}$ and $\\bar{x}$")).toBe("F\u20d7 and x\u0304");
   });
 
   it("drops what is only there to set the formula", () => {

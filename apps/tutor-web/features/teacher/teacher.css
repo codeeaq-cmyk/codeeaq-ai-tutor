@@ -1,0 +1,203 @@
+/* The teacher's board: an open page of warm dotted paper that the tutor writes and draws on. */
+
+.teacher-board {
+  --board-font: var(--font-jakarta);
+  --teach-font: var(--font-jakarta), system-ui, sans-serif;
+  --teach-variation: normal;
+}
+/* Handwriting: Shantell Sans at its most informal, with Kalam for Hindi and Marathi. */
+.teacher-board.board-hand {
+  --board-font: var(--font-shantell), var(--font-hand);
+  --teach-font: var(--font-shantell), var(--font-hand), system-ui, sans-serif;
+  --teach-variation: "INFM" 100;
+}
+
+/* The page the student looks round. The camera sets the dots' size and place as the board moves. */
+.teach-viewport {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background-color: var(--paper);
+  background-image: radial-gradient(circle at 1.25px 1.25px, rgb(120 100 60 / 0.3) 1.25px, transparent 0);
+  background-size: 24px 24px;
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  outline: none;
+}
+.teach-viewport:focus-visible {
+  box-shadow: inset 0 0 0 3px rgb(79 70 229 / 0.45);
+}
+.teach-viewport.is-dragging {
+  cursor: grabbing;
+}
+.teach-world {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  font-variation-settings: var(--teach-variation);
+}
+
+/* A block of the board, and each mark in it. Both slide when the layout moves them. */
+.teach-group,
+.teach-mark {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  transition: transform 380ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.teach-mark {
+  overflow: visible;
+  transition:
+    transform 380ms cubic-bezier(0.2, 0.7, 0.2, 1),
+    opacity 280ms ease;
+}
+.teach-leaving {
+  opacity: 0;
+}
+.teach-fill {
+  opacity: 0;
+  transition: opacity 320ms ease;
+}
+.teach-fill.is-on {
+  opacity: 1;
+}
+
+/* Writing. A word is there before it is written (so the lines never move), but only shows once the pen reaches it,
+   uncovered from left to right. */
+.teach-write {
+  font-family: var(--teach-font);
+  font-variation-settings: var(--teach-variation);
+  line-height: 1.35;
+  white-space: normal;
+}
+.teach-write > span {
+  visibility: hidden;
+}
+.teach-write > .tw-on {
+  visibility: visible;
+}
+.tw-word {
+  display: inline-block;
+}
+.tw-word.tw-on {
+  animation: tw-in var(--dur, 200ms) linear both;
+}
+@keyframes tw-in {
+  from {
+    clip-path: inset(-0.4em 100% -0.4em -0.3em);
+  }
+  to {
+    clip-path: inset(-0.4em -0.5em -0.4em -0.3em);
+  }
+}
+
+/* Key words go under a light blue highlighter, swept along them once the last is written. */
+.tw-mark {
+  background-image: linear-gradient(var(--marker), var(--marker));
+  background-repeat: no-repeat;
+  background-position: 0 80%;
+  background-size: 0% 72%;
+}
+.tw-mark-start {
+  border-start-start-radius: 0.2em;
+  border-end-start-radius: 0.2em;
+  padding-inline-start: 0.08em;
+  margin-inline-start: -0.08em;
+}
+.tw-mark-end {
+  border-start-end-radius: 0.2em;
+  border-end-end-radius: 0.2em;
+  padding-inline-end: 0.08em;
+  margin-inline-end: -0.08em;
+}
+.tw-mark.tw-lit {
+  background-size: 100% 72%;
+  animation: tw-swipe 200ms ease-out both;
+  animation-delay: calc(var(--i, 0) * 45ms);
+}
+.tw-word.tw-on.tw-lit {
+  animation:
+    tw-in var(--dur, 200ms) linear both,
+    tw-swipe 200ms ease-out calc(var(--i, 0) * 45ms) both;
+}
+@keyframes tw-swipe {
+  from {
+    background-size: 0% 72%;
+  }
+}
+
+/* The tutor's pen and name. It fades out of the way once it has rested a while. */
+.teach-pen {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 5;
+  transform-origin: 0 0;
+  pointer-events: none;
+  transition: opacity 500ms ease;
+}
+.teach-pen.is-resting {
+  opacity: 0;
+}
+
+/* Widgets: formulas, tables, graphs, number lines and pictures, brought up in one go. */
+.teach-widget {
+  width: 100%;
+  height: 100%;
+  color: var(--fg);
+  font-family: var(--board-font), system-ui, sans-serif;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  transform-origin: center;
+}
+.teach-widget > svg,
+.teach-widget > div > svg {
+  width: 100%;
+  max-width: none;
+  height: auto;
+}
+.teach-math {
+  font-size: 28px;
+  color: var(--fg);
+  white-space: nowrap;
+}
+.teach-math .katex-display {
+  margin: 0;
+}
+.teach-table {
+  border-collapse: collapse;
+  font-family: var(--board-font), system-ui, sans-serif;
+  font-size: 21px;
+  line-height: 1.3;
+  color: var(--fg);
+}
+.teach-table th,
+.teach-table td {
+  border: 2px solid rgb(40 40 60 / 0.5);
+  padding: 6px 14px;
+  text-align: left;
+}
+.teach-table th {
+  color: var(--ink-accent);
+  font-weight: 700;
+}
+
+/* Where writing, formulas and tables are laid out to be measured, out of sight. */
+.teach-measure {
+  position: absolute;
+  left: -10000px;
+  top: 0;
+  visibility: hidden;
+  pointer-events: none;
+  font-variation-settings: var(--teach-variation);
+}
+
+/* While the lesson is paused the board stands still, like the tutor's voice. */
+.teacher-board[data-board-paused] .teach-world * {
+  animation-play-state: paused !important;
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyBoardUpdate, EMPTY_BOARD, startTopic, validateBoardUpdate } from './board.js';
+import { applyBoardUpdate, EMPTY_BOARD, startTopic, validateBoardUpdate, type DiagramShape } from './board.js';
 import {
   bestAttempt,
   chapterMastery,
@@ -81,6 +81,41 @@ describe('validateBoardUpdate', () => {
     });
   });
 
+  it('draws a polygon sent with a place and no corners as a triangle, or an even shape with its sides', () => {
+    const { update } = validateBoardUpdate({
+      add: [
+        {
+          kind: 'diagram',
+          id: 'prism',
+          shapes: [
+            { type: 'polygon', x: 80, y: 20, color: 'indigo' },
+            { type: 'polygon', x: 200, y: 40, w: 60, h: 60, sides: 4 },
+            { type: 'polygon', color: 'red' },
+          ],
+        },
+      ],
+    });
+    const shapes = update.add?.[0]?.kind === 'diagram' ? update.add[0].shapes : [];
+    expect(shapes[0]).toEqual({ type: 'polygon', points: [{ x: 130, y: 20 }, { x: 80, y: 120 }, { x: 180, y: 120 }], color: 'indigo' });
+    expect(shapes[1]).toMatchObject({ type: 'polygon', points: [{ x: 230, y: 40 }, { x: 260, y: 70 }, { x: 230, y: 100 }, { x: 200, y: 70 }] });
+    expect(shapes).toHaveLength(2);
+  });
+
+  it('has a pen for each colour of the spectrum, and knows purple as violet', () => {
+    const rays = ['red', 'orange', 'yellow', 'green', 'blue', 'indigo', 'Purple'].map((color, i) => ({
+      type: 'line',
+      x1: 200,
+      y1: 100,
+      x2: 380,
+      y2: 40 + i * 20,
+      arrow: true,
+      color,
+    }));
+    const { update } = validateBoardUpdate({ add: [{ kind: 'diagram', id: 'prism', shapes: rays }] });
+    const shapes = update.add?.[0]?.kind === 'diagram' ? update.add[0].shapes : [];
+    expect(shapes.map((s) => s.color)).toEqual(['red', 'orange', 'yellow', 'green', 'blue', 'indigo', 'violet']);
+  });
+
   it('replaces unsafe ids and pads table rows to the header width', () => {
     const { update } = validateBoardUpdate({
       add: [{ kind: 'table', id: '<img onerror>', headers: ['a', 'b'], rows: [['1'], ['2', '3', '4']] }],
@@ -125,7 +160,7 @@ describe('validateBoardUpdate', () => {
     expect(errors).toHaveLength(2);
   });
 
-  it('sets kinds side by side in panels, each with its own picture', () => {
+  it('sets kinds side by side in panels, each in its own box, with no pictures', () => {
     const { update, errors } = validateBoardUpdate({
       add: [
         {
@@ -134,7 +169,7 @@ describe('validateBoardUpdate', () => {
           panels: [
             { title: 'Conduction', picture: '🔥', text: 'Heat passes along a solid.', color: 'red' },
             { title: 'Convection', picture: 'pot', text: 'Hot water rises, cool water sinks.' },
-            { title: 'Radiation', picture: '☀️ the sun', color: 'purple' },
+            { title: 'Radiation', picture: '☀️ the sun', color: 'pink' },
             { picture: '🧊' },
           ],
         },
@@ -147,14 +182,14 @@ describe('validateBoardUpdate', () => {
         kind: 'panels',
         id: 'heat',
         panels: [
-          { title: 'Conduction', picture: '🔥', text: 'Heat passes along a solid.', color: 'red' },
-          // A plain name for a picture is understood; an unknown colour is dropped.
-          { title: 'Convection', picture: '🍲', text: 'Hot water rises, cool water sinks.' },
-          { title: 'Radiation', picture: '☀️' },
+          // Pictures are left out, and so is an unknown colour.
+          { title: 'Conduction', text: 'Heat passes along a solid.', color: 'red' },
+          { title: 'Convection', text: 'Hot water rises, cool water sinks.' },
+          { title: 'Radiation' },
         ],
       },
-      // One panel compares nothing, but is still a picture with its name.
-      { kind: 'panels', id: 'one', panels: [{ title: 'Charging a phone', picture: '🔋' }] },
+      // One panel compares nothing, but is still a box with its name.
+      { kind: 'panels', id: 'one', panels: [{ title: 'Charging a phone' }] },
     ]);
     // A panel with no title is left out, and a block left with no panel at all is refused.
     expect(errors).toHaveLength(1);
@@ -170,13 +205,82 @@ describe('validateBoardUpdate', () => {
     });
     expect(update.add).toEqual([
       // Nothing happens after the last step of a process that does not go round.
-      { kind: 'flow', id: 'grow', steps: [{ label: 'Seed' }, { label: 'Seedling', picture: '🌱', then: 'weeks' }, { label: 'Tree', picture: '🌳' }], caption: 'How a plant grows' },
-      { kind: 'flow', id: 'water', loop: true, steps: [{ label: 'Sea', picture: '🌊', then: 'evaporation' }, { label: 'Cloud', picture: '☁️', then: 'rain' }] },
+      { kind: 'flow', id: 'grow', steps: [{ label: 'Seed' }, { label: 'Seedling', then: 'weeks' }, { label: 'Tree' }], caption: 'How a plant grows' },
+      { kind: 'flow', id: 'water', loop: true, steps: [{ label: 'Sea', then: 'evaporation' }, { label: 'Cloud', then: 'rain' }] },
+    ]);
+  });
+
+  it('keeps the textbook words in a side note of their own, one term to a line', () => {
+    const { update, errors } = validateBoardUpdate({
+      add: [
+        { kind: 'textbook', id: 'tb1', points: ['Electric current: the rate of flow of electric charge.'] },
+        { kind: 'glossary', id: 'tb2', terms: [{ term: 'Ampere', meaning: 'the SI unit of electric current.' }, 'Coulomb: the SI unit of charge.'] },
+        { kind: 'problem', id: 'p1', text: 'Your phone is at 20% by evening. How fast is its charge flowing out?' },
+        { kind: 'callout', id: 'a1', tone: 'apply', text: 'A charger rated 2 A pushes 2 coulombs every second.' },
+      ],
+    });
+    expect(errors).toEqual([]);
+    expect(update.add).toEqual([
+      { kind: 'textbook', id: 'tb1', points: ['Electric current: the rate of flow of electric charge.'] },
+      { kind: 'textbook', id: 'tb2', points: ['Ampere: the SI unit of electric current.', 'Coulomb: the SI unit of charge.'] },
+      { kind: 'callout', id: 'p1', tone: 'problem', text: 'Your phone is at 20% by evening. How fast is its charge flowing out?' },
+      { kind: 'callout', id: 'a1', tone: 'apply', text: 'A charger rated 2 A pushes 2 coulombs every second.' },
+    ]);
+  });
+
+  it('draws a flowchart from its boxes and the arrows between them', () => {
+    const { update } = validateBoardUpdate({
+      add: [
+        {
+          kind: 'flowchart',
+          id: 'even',
+          title: 'Is it even?',
+          direction: 'across',
+          boxes: [
+            { id: 'start', text: 'Take a number', shape: 'round' },
+            { id: 'ask', text: 'Divisible by 2?', shape: 'diamond' },
+            { id: 'yes', text: 'Even', color: 'green' },
+            'Odd',
+            { id: 'ask', text: 'A second box with the same id' },
+          ],
+          edges: [
+            { from: 'start', to: 'ask' },
+            { source: 'ask', target: 'yes', label: 'yes' },
+            { from: 'ask', to: 'n4', text: 'no' },
+            { from: 'ask', to: 'yes' },
+            { from: 'ask', to: 'ask' },
+            { from: 'ask', to: 'nowhere' },
+          ],
+        },
+        { kind: 'tree', id: 'lonely', nodes: ['Only one box'] },
+      ],
+    });
+    expect(update.add).toEqual([
+      {
+        kind: 'chart',
+        id: 'even',
+        title: 'Is it even?',
+        direction: 'right',
+        nodes: [
+          { id: 'start', text: 'Take a number', shape: 'round' },
+          { id: 'ask', text: 'Divisible by 2?', shape: 'diamond' },
+          { id: 'yes', text: 'Even', color: 'green' },
+          { id: 'n4', text: 'Odd' },
+          // A box whose id is taken gets its own.
+          { id: 'n5', text: 'A second box with the same id' },
+        ],
+        // An arrow twice, to its own box, or to a box that is not there is dropped.
+        links: [
+          { from: 'start', to: 'ask' },
+          { from: 'ask', to: 'yes', label: 'yes' },
+          { from: 'ask', to: 'n4', label: 'no' },
+        ],
+      },
     ]);
   });
 
   it('puts what goes into a thing and what comes out of it on either side', () => {
-    const { update } = validateBoardUpdate({
+    const { update, errors } = validateBoardUpdate({
       add: [
         {
           kind: 'labelled',
@@ -187,45 +291,44 @@ describe('validateBoardUpdate', () => {
         },
         { kind: 'labelled', id: 'named', title: 'Parliament', labels: ['Lok Sabha', 'Rajya Sabha'] },
         { kind: 'labelled', id: 'alone', picture: '📜', title: 'The Rowlatt Act' },
-        { kind: 'labelled', id: 'dam', picture: '🧱', labels: [{ text: 'River', arrow: 'in' }, { text: 'Power', arrow: 'out' }, { text: 'Irrigation', arrow: 'out' }] },
+        { kind: 'labelled', id: 'dam', picture: '🧱', labels: [{ text: 'River', arrow: 'in' }, { text: 'Power', arrow: 'out' }] },
+        { kind: 'labelled', id: 'pond', picture: 'pond', labels: [{ text: 'Rain', arrow: 'in' }] },
         { kind: 'labelled', id: 'empty', labels: ['Nothing in the middle'] },
-        { kind: 'labelled', id: 'bare', picture: 'A', title: 'Ammeter' },
       ],
     });
     expect(update.add).toEqual([
       {
         kind: 'labelled',
         id: 'photo',
-        picture: '🌿',
         title: 'Leaf',
         labels: [
-          { text: 'Sunlight', picture: '☀️', side: 'left', arrow: 'in' },
+          { text: 'Sunlight', side: 'left', arrow: 'in' },
           { text: 'Oxygen', side: 'right', arrow: 'out' },
           // Sides are taken by turns, and a plain line drawn, when nothing is said.
           { text: 'Water', side: 'left', arrow: 'none' },
           { text: 'Glucose', side: 'right', arrow: 'none' },
         ],
       },
-      // With no picture for it, the thing in the middle is shown by its name.
       { kind: 'labelled', id: 'named', title: 'Parliament', labels: [{ text: 'Lok Sabha', side: 'left', arrow: 'none' }, { text: 'Rajya Sabha', side: 'right', arrow: 'none' }] },
-      // A picture and its name make a drawing by themselves.
-      { kind: 'labelled', id: 'alone', picture: '📜', title: 'The Rowlatt Act', labels: [] },
-      // Unless told, what goes in stands on the left and what comes out on the right.
-      { kind: 'labelled', id: 'dam', picture: '🧱', labels: [{ text: 'River', side: 'left', arrow: 'in' }, { text: 'Power', side: 'right', arrow: 'out' }, { text: 'Irrigation', side: 'right', arrow: 'out' }] },
-      // A letter is no picture, but the name can stand by itself.
-      { kind: 'labelled', id: 'bare', title: 'Ammeter', labels: [] },
+      // A name makes a drawing by itself.
+      { kind: 'labelled', id: 'alone', title: 'The Rowlatt Act', labels: [] },
+      // A picture given as a word names the thing in the middle; unless told, what goes in stands on the left.
+      { kind: 'labelled', id: 'pond', title: 'pond', labels: [{ text: 'Rain', side: 'left', arrow: 'in' }] },
     ]);
+    // An emoji names nothing, so the dam has nothing in its middle; nor has the last.
+    expect(errors).toHaveLength(2);
   });
 
-  it('takes a picture only if it is an emoji, and only the first', () => {
+  it('draws a picture of something as a box with its name, and drops one with no name', () => {
     const { update } = validateBoardUpdate({
       add: [
         {
           kind: 'diagram',
-          id: 'sky',
+          id: 'rust',
           shapes: [
-            { type: 'picture', x: 60, y: 50, picture: '☀️🏠', size: 500, label: 'The sun' },
-            { type: 'picture', x: 300, y: 150, picture: '👩🏽‍🔬' },
+            { type: 'picture', x: 200, y: 20, picture: '⛓️', text: 'Metal Rust', label: 'none' },
+            { type: 'picture', x: 100, y: 100, picture: 'battery', label: 'below' },
+            { type: 'picture', x: 300, y: 100, text: '🔥' },
             { type: 'picture', x: 200, y: 100, picture: 'https://evil.example/x.png' },
             { type: 'picture', x: 200, y: 100, picture: 'a drawing of heat' },
           ],
@@ -235,12 +338,62 @@ describe('validateBoardUpdate', () => {
     expect(update.add).toEqual([
       {
         kind: 'diagram',
-        id: 'sky',
+        id: 'rust',
         shapes: [
-          { type: 'picture', x: 60, y: 50, picture: '☀️', size: 120, label: 'The sun' },
-          { type: 'picture', x: 300, y: 150, picture: '👩🏽‍🔬' },
+          // Centred where the picture would have been, as wide as its name needs; never named "none" or "below".
+          { type: 'rect', x: 148, y: 3, w: 104, h: 34, label: 'Metal Rust' },
+          { type: 'rect', x: 60, y: 83, w: 80, h: 34, label: 'battery' },
         ],
       },
+    ]);
+  });
+
+  it('draws a circle or box sent without its size at a middling size, and reads a kind given as "type"', () => {
+    const { update, errors } = validateBoardUpdate({
+      add: [
+        {
+          kind: 'diagram',
+          id: 'd',
+          shapes: [
+            { type: 'circle', x: 200, y: 120, color: 'amber' },
+            { type: 'rect', x: 50, y: 100, w: 100 },
+            { type: 'rect', x: 250, y: 100 },
+          ],
+        },
+        { type: 'choice', id: 'q', text: 'Which is shiny?', options: ['Sodium', 'Coal'] },
+        // A question with answers to choose from, sent without its kind.
+        { id: 'q2', tone: 'question', text: 'Which is a metal?', options: ['Iron', 'Sulphur'] },
+      ],
+    });
+    expect(errors).toEqual([]);
+    expect(update.add).toEqual([
+      {
+        kind: 'diagram',
+        id: 'd',
+        shapes: [
+          { type: 'circle', x: 200, y: 120, r: 30, color: 'amber' },
+          { type: 'rect', x: 50, y: 100, w: 100, h: 50 },
+          { type: 'rect', x: 250, y: 100, w: 100, h: 50 },
+        ],
+      },
+      { kind: 'choice', id: 'q', text: 'Which is shiny?', options: ['Sodium', 'Coal'] },
+      { kind: 'choice', id: 'q2', text: 'Which is a metal?', options: ['Iron', 'Sulphur'] },
+    ]);
+  });
+
+  it('takes emoji out of everything written on the board, but keeps symbols written as text', () => {
+    const { update } = validateBoardUpdate({
+      add: [
+        { kind: 'heading', id: 'h', text: '🔋 Electric current ⚡' },
+        { kind: 'notes', id: 'n', points: ['Charge flows 🌊 like water.', 'Heat → light ✅', '👩🏽‍🔬 Scientists measure it (in amperes 🇮🇳).'] },
+        { kind: 'flow', id: 'f', steps: [{ label: '☀️ Sun' }, { label: 'Plant 🌱', then: 'grows ↔ shrinks' }] },
+        { kind: 'text', id: 'only', text: '🔥🔥' },
+      ],
+    });
+    expect(update.add).toEqual([
+      { kind: 'heading', id: 'h', text: 'Electric current' },
+      { kind: 'notes', id: 'n', points: ['Charge flows like water.', 'Heat → light', 'Scientists measure it (in amperes).'] },
+      { kind: 'flow', id: 'f', steps: [{ label: 'Sun' }, { label: 'Plant' }] },
     ]);
   });
 
@@ -294,6 +447,87 @@ describe('applyBoardUpdate', () => {
   it('removes, replaces by id and highlights', () => {
     const board = applyBoardUpdate(two, { add: [{ kind: 'text', id: 'b', text: 'TWO' }], remove: ['a'] });
     expect(board).toMatchObject({ blocks: [{ kind: 'text', id: 'b', text: 'TWO' }], highlight: null });
+  });
+
+  it('puts blocks sent together in reading order: heading, problem, drawing, what explains it, question', () => {
+    const board = applyBoardUpdate(EMPTY_BOARD, {
+      add: [
+        { kind: 'notes', id: 'notes', points: ['Charge flows round a loop.'] },
+        { kind: 'choice', id: 'q', text: 'Which way?', options: ['Round', 'Back'] },
+        { kind: 'flow', id: 'loop', steps: [{ label: 'Cell' }, { label: 'Bulb' }] },
+        { kind: 'callout', id: 'apply', tone: 'apply', text: 'A torch.' },
+        { kind: 'callout', id: 'puzzle', tone: 'problem', text: 'Why does the bulb light?' },
+        { kind: 'heading', id: 'h', text: 'A circuit' },
+        { kind: 'math', id: 'm', latex: 'I = Q/t' },
+      ],
+    });
+    expect(board.blocks.map((b) => b.id)).toEqual(['h', 'puzzle', 'loop', 'notes', 'apply', 'm', 'q']);
+    // What is on the board already keeps its place, and something new goes under
+    // it, but above the question at the bottom, which stays last.
+    const next = applyBoardUpdate(board, {
+      add: [
+        { kind: 'notes', id: 'notes', points: ['Charge flows round a loop.', 'A break stops it.'] },
+        { kind: 'diagram', id: 'd', shapes: [{ type: 'line', x1: 0, y1: 0, x2: 10, y2: 10 }] },
+        { kind: 'textbook', id: 'tb', points: ['Circuit: a closed path for current.'] },
+      ],
+    });
+    expect(next.blocks.map((b) => b.id)).toEqual(['h', 'puzzle', 'loop', 'notes', 'apply', 'm', 'd', 'tb', 'q']);
+    // A new question goes under the one before it.
+    const asked = applyBoardUpdate(next, { add: [{ kind: 'callout', id: 'q2', tone: 'question', text: 'Why a loop?' }] });
+    expect(asked.blocks.map((b) => b.id).slice(-2)).toEqual(['q', 'q2']);
+  });
+
+  it('grows a drawing sent again under a new id, instead of drawing a second copy of it', () => {
+    const prism: DiagramShape = { type: 'polygon', points: [{ x: 150, y: 20 }, { x: 50, y: 180 }, { x: 250, y: 180 }] };
+    const name: DiagramShape = { type: 'text', x: 110, y: 190, text: 'Glass prism' };
+    const white: DiagramShape = { type: 'line', x1: 10, y1: 100, x2: 105, y2: 100, arrow: true };
+    const red: DiagramShape = { type: 'line', x1: 105, y1: 100, x2: 190, y2: 85, color: 'red' };
+    const one = applyBoardUpdate(EMPTY_BOARD, {
+      add: [
+        { kind: 'diagram', id: 'prism1', shapes: [prism, name] },
+        { kind: 'notes', id: 'n', points: ['A prism splits light.'] },
+      ],
+    });
+    const two = applyBoardUpdate(one, { add: [{ kind: 'diagram', id: 'prism1a', shapes: [prism, name, white, red] }], highlight: 'prism1a' });
+    expect(two.blocks.map((b) => b.id)).toEqual(['prism1', 'n']);
+    expect(two.blocks[0]).toEqual({ kind: 'diagram', id: 'prism1', shapes: [prism, name, white, red] });
+    expect(two.highlight).toBe('prism1');
+    expect(two.born?.prism1).toBe(2);
+    // The new id still names it; a drawing of something else is a drawing of its own.
+    const three = applyBoardUpdate(two, { add: [{ kind: 'diagram', id: 'eye', shapes: [{ type: 'circle', x: 200, y: 120, r: 50 }] }], remove: ['prism1a'] });
+    expect(three.blocks.map((b) => b.id)).toEqual(['n', 'eye']);
+    expect(three.alias).toBeUndefined();
+  });
+
+  it('grows notes sent again under a new id with a line more, instead of writing them twice', () => {
+    const one = applyBoardUpdate(EMPTY_BOARD, { add: [{ kind: 'notes', id: 'notes1', points: ['A prism has two slanted faces.'] }] });
+    const two = applyBoardUpdate(one, { add: [{ kind: 'notes', id: 'notes1a', points: ['A prism has two slanted faces.', 'Light bends at each face.'] }] });
+    expect(two.blocks).toEqual([{ kind: 'notes', id: 'notes1', points: ['A prism has two slanted faces.', 'Light bends at each face.'] }]);
+    expect(two.kept?.notes1).toBe(1);
+    // Notes about something else are notes of their own.
+    const three = applyBoardUpdate(two, { add: [{ kind: 'notes', id: 'notes2', points: ['Deviation is how far the ray turns.'] }] });
+    expect(three.blocks.map((b) => b.id)).toEqual(['notes1', 'notes2']);
+  });
+
+  it('grows the textbook side note a line at a time, as it does notes', () => {
+    const one = applyBoardUpdate(EMPTY_BOARD, { add: [{ kind: 'textbook', id: 'tb', points: ['Current: the rate of flow of charge.'] }] });
+    // Sent again with only its new line, the side note keeps the line it had.
+    const two = applyBoardUpdate(one, { add: [{ kind: 'textbook', id: 'tb', points: ['Ampere: the SI unit of current.'] }] });
+    expect(two.blocks).toEqual([{ kind: 'textbook', id: 'tb', points: ['Current: the rate of flow of charge.', 'Ampere: the SI unit of current.'] }]);
+    expect(two.kept?.tb).toBe(1);
+  });
+
+  it('counts the wipes, so the board knows when to turn to a clean page', () => {
+    expect(two.wipes ?? 0).toBe(0);
+    const wiped = applyBoardUpdate(two, { clear: true, add: [{ kind: 'heading', id: 'h', text: 'Next' }] });
+    expect(wiped.wipes).toBe(1);
+    // Asking to wipe with nothing to show waits, and the wipe counts once it happens.
+    const waiting = applyBoardUpdate(wiped, { clear: true });
+    expect(waiting.wipes).toBe(1);
+    expect(applyBoardUpdate(waiting, { add: [{ kind: 'text', id: 't', text: 'new' }] }).wipes).toBe(2);
+    // Wiping a board with nothing on it is no wipe at all.
+    expect(applyBoardUpdate(EMPTY_BOARD, { clear: true, add: [{ kind: 'text', id: 't', text: 'x' }] }).wipes).toBe(0);
+    expect(startTopic(wiped, 0).wipes).toBe(1);
   });
 
   it('clears and writes the new content in one call', () => {

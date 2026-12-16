@@ -1,4 +1,4 @@
-import { bestAttempt, moduleState, weakGoals, type LessonMode, type ModulePlan, type ModuleProgress } from "@codeeaq/shared-types";
+import { bestAttempt, moduleState, weakGoals, type BoardState, type BoardUpdate, type LessonMode, type ModulePlan, type ModuleProgress } from "@codeeaq/shared-types";
 import { CHECK_IN_MS, type Lapse } from "../attention/attention";
 
 // The app's side of a lesson. A module runs in three parts: Ceeq explains it,
@@ -6,8 +6,11 @@ import { CHECK_IN_MS, type Lapse } from "../attention/attention";
 //
 // The voice model only speaks when prompted. While Ceeq is explaining, the app
 // therefore prompts her to carry on each time she finishes a turn, so the
-// student can simply listen. She calls start_practice when the explanation is
-// done; from then on the app waits for the student instead.
+// student can simply listen, except when she has asked them something: a guess
+// at a puzzle, or a question that checks they have understood. Then it waits
+// for their answer (see "Asking the student" below). She calls start_practice
+// when the explanation is done; from then on the app waits for the student
+// after every turn.
 //
 // A revision lesson has no explaining part: Ceeq goes over the student's weak
 // spots one at a time, each ending in a question, so the app waits throughout.
@@ -37,6 +40,13 @@ function weakNote(progress: ModuleProgress | undefined, now: number): string {
  * What Ceeq is told when the lesson connects. `part` is the part to start in:
  * the one the student has reached, unless they chose the other with its button.
  */
+/**
+ * Said of every welcome back to a module. The opening greeting in her
+ * instructions is for a module opened for the first time; without this she
+ * gives both, sometimes more than once.
+ */
+const ONE_WELCOME = "that gives your name (this takes the place of your opening greeting: greet them only this once)";
+
 export function openingFor(module: ModulePlan, progress: ModuleProgress | undefined, now = Date.now(), part: LessonMode = startingMode(progress)): string {
   const state = moduleState(progress);
   const goals = module.goals.map((g, i) => `${i + 1}. ${g} — ${progress?.goals[i] ?? "todo"}`).join("; ");
@@ -44,30 +54,30 @@ export function openingFor(module: ModulePlan, progress: ModuleProgress | undefi
   const reached = startingMode(progress);
   if (part === "practice") {
     if (state === "learning" && reached === "practice") {
-      return `(The student is back to continue this module. You have already explained all of it, so you are in part 2, practising. Goal status: ${goals}.${weak} Welcome them back in one short sentence, recap the module in two more, and ask a practice question on the first goal that is not understood. ${PACE_REMINDER})`;
+      return `(The student is back to continue this module. You have already explained all of it, so you are in part 2, practising. Goal status: ${goals}.${weak} Welcome them back in one short sentence ${ONE_WELCOME}, recap the module in two more, and ask a practice question on the first goal that is not understood. ${PACE_REMINDER})`;
     }
     // They chose to practise without the explanation, or without the rest of it.
     const arrived = state === "new" ? "The student just opened this module" : "The student is back at this module";
-    return `(${arrived} and has asked to go straight to practice, without the explanation. Goal status: ${goals}.${weak} You are in part 2, practising. Begin by calling start_practice. Then ${state === "new" ? "greet them" : "welcome them back"} in one short sentence and ask a practice question on the first goal that is not understood. ${PACE_REMINDER})`;
+    return `(${arrived} and has asked to go straight to practice, without the explanation. Goal status: ${goals}.${weak} You are in part 2, practising. Begin by calling start_practice. Then ${state === "new" ? "greet them" : "welcome them back"} in one short sentence ${ONE_WELCOME} and ask a practice question on the first goal that is not understood. ${PACE_REMINDER})`;
   }
   if (state === "new") {
-    return `(The student just opened this module. Start with part 1, explaining. Give your opening turn as instructed: tools first, then greet them, say what this lesson is about, why it is worth learning and how the lesson will go. Do not ask them anything. ${PACE_REMINDER})`;
+    return `(The student just opened this module. Start with part 1, explaining. Give your opening turn as instructed: tools first, then greet them, say what this lesson is about, why it is worth learning and how the lesson will go. Do not ask them anything in this opening turn. ${PACE_REMINDER})`;
   }
   if (state === "learning" && reached === "practice") {
     // They had heard the whole explanation, and have asked for it again.
-    return `(The student is back to continue this module and has asked to hear the explanation again before practising. Goal status: ${goals}.${weak} Start with part 1, explaining: tools first, then welcome them back in one short sentence and say you will go over it again. Explain the module once more, in one or two turns per goal. Do not ask them anything until you start practice. ${PACE_REMINDER})`;
+    return `(The student is back to continue this module and has asked to hear the explanation again before practising. Goal status: ${goals}.${weak} Start with part 1, explaining: tools first, then welcome them back in one short sentence ${ONE_WELCOME} and say you will go over it again. Explain the module once more, a little more briefly, still checking each goal with one question. ${PACE_REMINDER})`;
   }
   if (state === "learning") {
-    return `(The student is back to continue this module. You had not finished explaining it. Goal status: ${goals}.${weak} Start with part 1, explaining: tools first, then welcome them back in one short sentence and remind them what this lesson is about and why it matters. Then carry on explaining from the first goal you had not finished. Do not ask them anything. ${PACE_REMINDER})`;
+    return `(The student is back to continue this module. You had not finished explaining it. Goal status: ${goals}.${weak} Start with part 1, explaining: tools first, then welcome them back in one short sentence ${ONE_WELCOME} and remind them what this lesson is about and why it matters. Do not ask them anything in this turn. Then carry on explaining from the first goal you had not finished. ${PACE_REMINDER})`;
   }
   const best = bestAttempt(progress);
-  return `(The student is revisiting this module, which they have completed before.${best ? ` Their best quiz score so far is ${best.score} of ${best.total}.` : ""}${weak} Start with part 1, explaining: tools first, then welcome them back in one short sentence and say you will go over it again. Explain the module once more, briefly, in one or two turns per goal. Do not ask them anything until you start practice. ${PACE_REMINDER})`;
+  return `(The student is revisiting this module, which they have completed before.${best ? ` Their best quiz score so far is ${best.score} of ${best.total}.` : ""}${weak} Start with part 1, explaining: tools first, then welcome them back in one short sentence ${ONE_WELCOME} and say you will go over it again. Explain the module once more, briefly, still checking each goal with one question. ${PACE_REMINDER})`;
 }
 
 // What Ceeq is told when the student moves a running lesson to another part with its button.
 
 /** Back to the explanation, from practice or from the quiz. */
-export const EXPLAIN_AGAIN = `(The student has pressed the button to go back to the explanation. You are in part 1 again. Explain this module once more from its first goal, in short turns as before: tools first, then one short paragraph, after which the app asks you to carry on. Do not ask them anything. When every goal has been explained again, give your last explaining turn as usual, starting with start_practice. ${PACE_REMINDER})`;
+export const EXPLAIN_AGAIN = `(The student has pressed the button to go back to the explanation. You are in part 1 again. Explain this module once more from its first goal, in short turns as before: tools first, then one short paragraph, after which the app asks you to carry on, with one question for each goal to check they follow. When every goal has been explained again, give your last explaining turn as usual, starting with start_practice. ${PACE_REMINDER})`;
 
 /** On to practice, from the explanation or from the quiz. */
 export const PRACTISE_NOW = `(The student has pressed the button to go to practice. You are in part 2 now. Begin this turn by calling start_practice. Then say in one short sentence that you will practise together, ask one practice question on the first goal they have not yet shown they understand, and wait for their answer. ${PACE_REMINDER})`;
@@ -93,7 +103,8 @@ export function revisionOpening(done: number[] = []): string {
 
 /** Where a lesson has got to, as far as a Ceeq who has just been connected needs to know. */
 export type Stage =
-  | { at: LessonMode }
+  /** `asking`: while explaining, a question of hers is waiting for the student's answer. */
+  | { at: LessonMode; asking?: boolean }
   /** The quiz is on the student's screen. `report` is how they did, once they have finished it. */
   | { at: "quiz"; report: string | null }
   /** A revision: the goals (numbered from 1) dealt with so far, and whether the revision is over. */
@@ -114,7 +125,7 @@ export interface Handover {
  * `handover` she is a different tutor taking over, and is told what the one
  * before said instead.
  */
-export function carryOverNote(module: ModulePlan, progress: ModuleProgress | undefined, stage: Stage, spoken: boolean, handover?: Handover): string {
+export function carryOverNote(module: ModulePlan, progress: ModuleProgress | undefined, stage: Stage, spoken: boolean, handover?: Handover, checks: Check[] = []): string {
   const joined = handover
     ? `The student has just switched tutors: ${handover.from} was teaching them until now, and from now on you, ${handover.to}, are. Introduce yourself before anything else, then carry the lesson on from where it stands; do not teach again what has been covered.`
     : "The line dropped for a moment and you are connected again. Do not greet the student again and do not mention the break.";
@@ -139,9 +150,12 @@ export function carryOverNote(module: ModulePlan, progress: ModuleProgress | und
       : `(${joined} You are in part 3: the module has been explained and practised, and the student is taking the quiz on their screen. ${last} Stay silent until you are told the result. ${PACE_REMINDER})`;
   }
   const goals = module.goals.map((g, i) => `${i + 1}. ${g} — ${progress?.goals[i] ?? "todo"}`).join("; ");
-  return stage.at === "explain"
-    ? `(${joined} You are in part 1, explaining this module. Goal status: ${goals}. Goals marked "learning" have been explained, except perhaps the last of them, which you were in the middle of. ${last} Say nothing more until you are asked to carry on. ${PACE_REMINDER})`
-    : `(${joined} You are in part 2, practising with the student; the whole module has been explained. Goal status: ${goals}. ${last}${spoken ? " Wait for their answer to it and judge it as usual." : ""} ${PACE_REMINDER})`;
+  const checked = checksNote(checks);
+  if (stage.at === "explain") {
+    const waiting = stage.asking && spoken ? " You had just asked the student a question, and are waiting for their answer: when it comes, judge it as usual, then carry on." : " Say nothing more until you are asked to carry on.";
+    return `(${joined} You are in part 1, explaining this module. Goal status: ${goals}. Goals marked "learning" have been explained, except perhaps the last of them, which you were in the middle of.${checked} ${last}${waiting} ${PACE_REMINDER})`;
+  }
+  return `(${joined} You are in part 2, practising with the student; the whole module has been explained. Goal status: ${goals}.${checked} ${last}${spoken ? " Wait for their answer to it and judge it as usual." : ""} ${PACE_REMINDER})`;
 }
 
 // What is asked of Ceeq on a new connection when something was waiting on her
@@ -158,9 +172,12 @@ export function handoverPrompt(stage: Stage, name: string): string {
   if (stage.at === "revision") {
     return stage.over ? `(${hello} Then say goodbye, and stop.)` : `(${hello} Then go on with the revision: if a question was waiting for the student's answer, ask it again in your own words.)`;
   }
-  return stage.at === "explain"
-    ? `(${hello} Then carry on explaining from where the lesson stands, using the board as usual.)`
-    : `(${hello} Then, if a question was waiting for the student's answer, ask it again in your own words; otherwise ask the next practice question.)`;
+  if (stage.at === "explain") {
+    return stage.asking
+      ? `(${hello} Then ask again, in your own words, the question that was waiting for the student's answer, and wait for it.)`
+      : `(${hello} Then carry on explaining from where the lesson stands, using the board as usual.)`;
+  }
+  return `(${hello} Then, if a question was waiting for the student's answer, ask it again in your own words; otherwise ask the next practice question.)`;
 }
 
 /** The quiz had just been put on the student's screen. */
@@ -198,11 +215,19 @@ export function goalInHand(order: number[], settled: ReadonlySet<number>): numbe
  * backs at most one recorded answer and one goal marked understood or left for
  * later, and a lesson cannot be finished before they have practised.
  */
+/** An answer this long, given again word for word, is the same answer: it is marked once. Shorter ones ("yes", "B") recur by chance. */
+const SAME_ANSWER_WORDS = 4;
+
+/** Returned when the student gives, word for word, an answer already marked. */
+export const SAME_ANSWER =
+  "The student gave this same answer, word for word, before, so it is not marked again. Judge it only against the question you asked just now: if it does not answer that question, say kindly what it is about and ask your question again.";
+
 export class Evidence {
   private said = 0;
   private answerAt = 0;
   private resultAt = 0;
   private practiceAt = 0;
+  private marked = new Set<string>();
 
   /** The student spoke or typed. Called as their words arrive, so often several times for one answer. */
   studentSpoke(): void {
@@ -221,6 +246,18 @@ export class Evidence {
     return true;
   }
 
+  /**
+   * Whether the student's words, given as an answer, were already marked once. A student who says
+   * the same thing to every question has not answered each of them; it counts the first time only.
+   */
+  givenBefore(words: string): boolean {
+    const answer = words.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+    if (answer.split(" ").length < SAME_ANSWER_WORDS) return false;
+    if (this.marked.has(answer)) return true;
+    this.marked.add(answer);
+    return false;
+  }
+
   /** Whether a goal may be marked understood or left for later: true once for what the student has said since the last. */
   allowResult(): boolean {
     if (this.resultAt === this.said) return false;
@@ -234,18 +271,143 @@ export class Evidence {
   }
 }
 
+// ---------- Asking the student, while explaining ----------
+//
+// A good teacher does not lecture: they ask the class to guess before they
+// explain, and check that an idea has gone in before building on it. So while
+// she explains, Ceeq sometimes asks the student something, and the app waits
+// for the answer instead of asking her to carry on. It knows she has asked
+// when she puts a question on the board (a choice, or a callout with tone
+// "question"): that is a check of what she has explained. Or when her turn
+// ends on a question: that is a lighter one, often a guess at a puzzle, which
+// the lesson does not wait as long for. A student who stays quiet is not left
+// stuck: after a while she gives a hint, then the answer, and goes on.
+
+/** What Ceeq has asked the student: a guess or other light question, or a check of what she has explained. */
+export type Asking = "guess" | "check";
+
+/** How long, once she has finished asking, the student has to answer a light question before she goes on. */
+export const GUESS_WAIT_MS = 12_000;
+/** How long the student has to answer a check, and again after a hint. */
+export const CHECK_WAIT_MS = 20_000;
+
+/**
+ * Whether `update`, made to the board `before`, puts a new question to the
+ * student: a choice, or a question callout, that was not on the board as it
+ * is (one sent again unchanged asks nothing new).
+ */
+export function askedOnBoard(before: BoardState, update: BoardUpdate): Asking | null {
+  for (const block of update.add ?? []) {
+    const question = block.kind === "choice" || (block.kind === "callout" && block.tone === "question");
+    if (!question) continue;
+    const old = before.blocks.find((b) => b.id === block.id);
+    if (!old || JSON.stringify(old) !== JSON.stringify(block)) return "check";
+  }
+  return null;
+}
+
+/**
+ * Questions that ask nothing of the student: whether they follow, or whether
+ * to go on ("Does that make sense?", "Shall we look at another example?",
+ * "You see how it works?", "..., right?"). She is asked not to end on them;
+ * when she does, the lesson does not wait for an answer.
+ */
+const ASKS_NOTHING = [
+  /\bmakes?\b.*\bsense\b/i,
+  /^(shall|should) (we|i)\b/i,
+  /^(how|what) about\b/i,
+  /^(are you )?ready\b/i,
+  /^(let's|let us)\b/i,
+  /^(ok|okay|alright|right|got it|clear|understood|see)\b/i,
+  /^(do |can )?you see\b/i,
+  /^(are you|still) with me\b/i,
+  /^(is|was) (that|this|it) (clear|okay|ok|fine)\b/i,
+  /^(do|did) you (understand|get it|follow)\b/i,
+  /^any (more )?questions\b/i,
+  /,\s*(right|okay|ok|yes|no|isn't it|aren't they|don't they|doesn't it|see)\s*$/i,
+];
+
+/**
+ * What she may add after a question that still leaves it with the student:
+ * "Any guess is fine!", "Take a guess.", "Tell me in your own words."
+ */
+const INVITES = /\b(guess(es)?|try|think|tell me|own words|take your time|no (pressure|worries)|(is|are) (fine|okay|ok|welcome)|have a go|wrong answers?)\b/i;
+/** The most she may add after a question, for it still to be the student's turn. */
+const MAX_INVITE_CHARS = 80;
+/**
+ * A question put to the student themselves ("Can you tell me...", "What do you think...") stays
+ * theirs through a short hint after it ("Reactants are what you start with."). One she asks only
+ * to answer herself ("So what is moving? Tiny charges.") is not put to them.
+ */
+const TO_STUDENT = /\byou(r)?\b/i;
+const MAX_HINT_CHARS = 120;
+
+/** Whether what she said ends on a question for the student to answer. */
+export function endsOnQuestion(said: string): boolean {
+  // A trailing dash or ellipsis is how a transcript often ends: "...or make it form?—"
+  const text = said.replace(/[\s—–…-]+$/u, "").replace(/\.{2,}$/, "");
+  const mark = text.lastIndexOf("?");
+  if (mark < 0) return false;
+  const before = text.slice(0, mark);
+  const start = Math.max(before.lastIndexOf("."), before.lastIndexOf("!"), before.lastIndexOf("?")) + 1;
+  const question = before.slice(start).replace(/^["'“‘\s]+/, "").trim();
+  if (ASKS_NOTHING.some((filler) => filler.test(question))) return false;
+  const after = text.slice(mark + 1).replace(/^["'”’)\]]+/, "").trim();
+  if (!after) return true;
+  const invites = after.length <= MAX_INVITE_CHARS && after.split(/(?<=[.!])\s+/).every((line) => INVITES.test(line));
+  return invites || (after.length <= MAX_HINT_CHARS && TO_STUDENT.test(question));
+}
+
+/** Sent when the student has not answered a light question: she goes on. */
+export const NO_ANSWER_GO_ON = "(The student has not answered. That is fine: do not wait any longer. If you had asked them to guess, give the answer as you go on. Carry on with the next step: tools first, then speak.)";
+/** Sent when the student has not answered a check: a hint first. */
+export const CHECK_HINT = "(The student has not answered your question yet. Give them one small hint, in one short sentence, and ask it again more simply. Then stop and wait for them.)";
+/** Sent when they have still not answered after the hint: she gives the answer, and goes on. */
+export const CHECK_GIVE = "(The student still has not answered. Kindly give the answer yourself, say in one or two sentences why it is right, and carry on with the next step: tools first, then speak.)";
+
+/** What the student made of one of her checks while she explained. */
+export interface Check {
+  /** The goal, numbered from 0. */
+  goal: number;
+  correct: boolean;
+  mistake?: string;
+}
+
+/** How the student has done at her checks so far, for a tutor connected afresh. */
+function checksNote(checks: Check[]): string {
+  if (!checks.length) return "";
+  const items = checks.slice(-6).map((c) => `goal ${c.goal + 1}: ${c.correct ? "right" : `not yet${c.mistake ? ` (${c.mistake})` : ""}`}`);
+  return ` How the student answered your questions so far: ${items.join("; ")}. Go at the pace that suits them.`;
+}
+
 /** Sent each time Ceeq finishes an explaining turn. */
 export const CARRY_ON = "(Carry on: the next step only, tools first, then one short paragraph. If every goal is now explained, give your last explaining turn instead.)";
+
+/**
+ * How many explaining turns in a row may pass without the board changing. Asking and answering
+ * questions can run for minutes with nothing written, while what she says should be building up there.
+ */
+export const QUIET_TURNS = 2;
+/** Returned with the answer she records, and sent with her next step, once the board has fallen behind what she says. */
+export const BOARD_BEHIND =
+  "The board has not changed for your last few turns. In this turn, before you speak, call whiteboard: add the line you are explaining now to this goal's notes, and any textbook words you have given to its textbook note.";
+
+/** Her next explaining step, with a word about the board if it has fallen behind what she says. */
+export function carryOnPrompt(quietTurns: number): string {
+  return quietTurns >= QUIET_TURNS ? `${CARRY_ON.slice(0, -1)} ${BOARD_BEHIND})` : CARRY_ON;
+}
 
 /** Sent once if the explanation has gone on far longer than the module needs. */
 export const WRAP_UP = "(You have explained enough. Give your last explaining turn now: tools first, including start_practice, then a two-sentence recap and your first practice question.)";
 
 /**
  * How many times Ceeq is prompted to carry on before being told to wrap up.
- * Generous: she takes two to four turns per goal, plus the opening and recap.
+ * Generous: she takes six or seven turns per goal (the problem, the idea a
+ * step at a time, a check, the textbook words, using it), plus the opening
+ * and recap.
  */
 export function carryOnLimit(goalCount: number): number {
-  return 4 + goalCount * 5;
+  return 4 + goalCount * 8;
 }
 
 /**

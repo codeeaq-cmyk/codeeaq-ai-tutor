@@ -25,16 +25,18 @@ const EMULATOR_HOST = "127.0.0.1";
 // In development this module can be evaluated again while the app it created
 // lives on; services are then looked up instead of being set up a second time.
 const existing = getApps()[0];
+const projectId = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID ?? "demo-ceeq";
 const app =
   existing ??
   initializeApp({
-    projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID ?? "demo-ceeq",
+    projectId,
     apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY || "demo-key",
-    ...(process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN ? { authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN } : {}),
+    // Signing in with Google needs one: the project's own address unless another is set.
+    authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN || `${projectId}.firebaseapp.com`,
     ...(process.env.NEXT_PUBLIC_FIREBASE_APP_ID ? { appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID } : {}),
   });
 
-/** Sign-in by number and code. Students stay signed in on the device until they sign out. */
+/** Sign-in with Google, or by number and code. Students stay signed in on the device until they sign out. */
 export const auth = getAuth(app);
 /** Each student's profile and progress. The lite client is enough: the device copy gives speed and offline use. */
 export const db = existing ? getFirestore(app) : initializeFirestore(app, { ignoreUndefinedProperties: true });

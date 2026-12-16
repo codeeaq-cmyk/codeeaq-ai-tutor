@@ -27,6 +27,11 @@
   --ink-amber: #b45309;
   --ink-red: #dc2626;
   --ink-gray: #6b7085;
+  /* With these, the seven colours of the spectrum can all be drawn. */
+  --ink-violet: #9333ea;
+  --ink-indigo: #4b2bb3;
+  --ink-yellow: #c99a00;
+  --ink-orange: #ea580c;
 
   color-scheme: light;
 }

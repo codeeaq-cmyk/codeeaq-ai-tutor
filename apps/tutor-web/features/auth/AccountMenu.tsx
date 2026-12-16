@@ -5,7 +5,7 @@ import { Icon } from "@/features/ui";
 import { signOutStudent, useAccount } from "@/lib/account";
 import { formatPhone } from "@/lib/phone";
 
-/** Shows which number is signed in, with a way to sign out. */
+/** Shows who is signed in (their number, or their Google name and email), with a way to sign out. */
 export function AccountMenu() {
   const account = useAccount();
   const [open, setOpen] = useState(false);
@@ -47,7 +47,14 @@ export function AccountMenu() {
             </span>
             <div className="min-w-0">
               <div className="text-xs text-muted">Signed in as</div>
-              <div className="truncate font-semibold tabular-nums">{formatPhone(account.phone)}</div>
+              {account.phone ? (
+                <div className="truncate font-semibold tabular-nums">{formatPhone(account.phone)}</div>
+              ) : (
+                <>
+                  <div className="truncate font-semibold">{account.name || account.email}</div>
+                  {account.name && account.email && <div className="truncate text-xs text-muted">{account.email}</div>}
+                </>
+              )}
             </div>
           </div>
           <div className="my-1 h-px bg-line" />

@@ -2,16 +2,16 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { CARD, Icon, Logo, PrimaryButton, Wordmark, type IconName } from "@/features/ui";
-import { signInWithCode, useAccount } from "@/lib/account";
+import { CARD, Icon, Logo, PrimaryButton, SecondaryButton, Wordmark, type IconName } from "@/features/ui";
+import { signInWithCode, signInWithGoogle, useAccount } from "@/lib/account";
 import { USING_EMULATORS } from "@/lib/firebase";
 import { normalisePhone } from "@/lib/phone";
 
 const CODE_LENGTH = 6;
 
 /**
- * Sign in with a mobile number and its code. Ceeq is by invitation: each
- * student is given a code with their number, and nothing is sent by text.
+ * Sign in with Google, or with a mobile number and its code. A student who
+ * signs in by number is given a code with it, and nothing is sent by text.
  * `next` is where to go afterwards.
  */
 export function LoginScreen({ next }: { next: string }) {
@@ -21,6 +21,7 @@ export function LoginScreen({ next }: { next: string }) {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [google, setGoogle] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
   const codeBox = useRef<HTMLInputElement>(null);
 
   const signedIn = account.status === "signed-in";
@@ -47,6 +48,17 @@ export function LoginScreen({ next }: { next: string }) {
     }
   }
 
+  async function onGoogle() {
+    setGoogle({ busy: true, error: null });
+    setError(null);
+    try {
+      // Signed in: the effect above takes the student on. Closed without signing in: nothing to say.
+      if (!(await signInWithGoogle())) setGoogle({ busy: false, error: null });
+    } catch (err) {
+      setGoogle({ busy: false, error: err instanceof Error ? err.message : "Something went wrong. Please try again." });
+    }
+  }
+
   const field =
     "w-full rounded-xl border border-line bg-surface px-4 py-3.5 text-lg shadow-[inset_0_1px_2px_rgb(20_23_51/0.04)] outline-none transition-colors focus-within:border-accent focus-within:ring-4 focus-within:ring-accent/15";
   // A number typed with its own country code replaces the +91 shown in front.
@@ -69,9 +81,25 @@ export function LoginScreen({ next }: { next: string }) {
         ) : (
           <form onSubmit={onSubmit} className={`mt-8 p-6 sm:p-8 lg:mt-0 ${CARD} shadow-lift`} noValidate>
             <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Welcome back</h1>
-            <p className="mt-1.5 text-muted">Sign in with your mobile number and the code you were given.</p>
+            <p className="mt-1.5 text-muted">Sign in with Google, or with your mobile number and the code you were given.</p>
 
-            <label htmlFor="phone" className="mt-8 mb-2 block text-sm font-semibold">Mobile number</label>
+            <SecondaryButton onClick={() => void onGoogle()} disabled={google.busy || busy} aria-describedby={google.error ? "google-error" : undefined} className="mt-7 w-full text-base">
+              <GoogleMark />
+              {google.busy ? "Opening Google…" : "Continue with Google"}
+            </SecondaryButton>
+            {google.error && (
+              <p id="google-error" role="alert" className="mt-2 text-sm font-medium text-(--ink-red)">
+                {google.error}
+              </p>
+            )}
+
+            <div className="mt-7 flex items-center gap-3 text-sm text-muted" aria-hidden>
+              <span className="h-px flex-1 bg-line" />
+              or use your number
+              <span className="h-px flex-1 bg-line" />
+            </div>
+
+            <label htmlFor="phone" className="mt-5 mb-2 block text-sm font-semibold">Mobile number</label>
             <div className={`flex items-center gap-3 ${field}`}>
               {!ownCode && <span className="select-none border-r border-line pr-3 font-medium text-muted">+91</span>}
               <input
@@ -79,7 +107,6 @@ export function LoginScreen({ next }: { next: string }) {
                 type="tel"
                 inputMode="tel"
                 autoComplete="username"
-                autoFocus
                 value={number}
                 onChange={(e) => {
                   setNumber(e.target.value);
@@ -126,13 +153,25 @@ export function LoginScreen({ next }: { next: string }) {
 
             {USING_EMULATORS && (
               <p className="mt-5 rounded-xl border border-dashed border-line bg-surface-2 px-4 py-3 text-sm text-muted">
-                Running locally, where any number works: the first code you use with a number becomes its code.
+                Running locally, where any number works: the first code you use with a number becomes its code. Google opens a test window where you can make up an account.
               </p>
             )}
           </form>
         )}
       </div>
     </main>
+  );
+}
+
+/** Google's mark, as Google asks it to be shown on a button that signs in with Google. */
+function GoogleMark() {
+  return (
+    <svg viewBox="0 0 48 48" className="h-5 w-5 shrink-0" aria-hidden>
+      <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+      <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+      <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+      <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+    </svg>
   );
 }
 

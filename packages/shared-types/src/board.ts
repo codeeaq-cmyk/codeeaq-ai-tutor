@@ -3,14 +3,18 @@
 // The model only sends data. It never sends markup, code or CSS, and nothing
 // reaches the screen without passing validateBoardUpdate.
 //
-// Every picture on it is the app's own. Photos searched for on the web were
-// tried and dropped: too often they showed something else.
+// There are no pictures on it, only what is drawn and written. Photos searched
+// for on the web were tried and dropped (too often they showed something
+// else), and so were emoji: a teacher draws the thing and names it. Emoji in
+// anything the model writes are taken out.
 
-export const BOARD_COLORS = ['accent', 'blue', 'green', 'amber', 'red', 'gray'] as const;
+/** The pens on the board. With violet, indigo, yellow and orange, the seven colours of the spectrum can all be drawn. */
+export const BOARD_COLORS = ['accent', 'blue', 'green', 'amber', 'red', 'gray', 'violet', 'indigo', 'yellow', 'orange'] as const;
 export type BoardColor = (typeof BOARD_COLORS)[number];
 
 /** Styles of callout. "why" says why the lesson or idea is worth learning. */
-export const CALLOUT_TONES = ['why', 'tip', 'remember', 'example', 'question'] as const;
+/** "problem" poses the everyday puzzle a goal answers; "apply" shows the idea at work. */
+export const CALLOUT_TONES = ['why', 'problem', 'apply', 'tip', 'remember', 'example', 'question'] as const;
 export type CalloutTone = (typeof CALLOUT_TONES)[number];
 
 /** Diagram coordinates: a 400 × 240 canvas, origin top-left. */
@@ -23,8 +27,8 @@ export interface Point {
 }
 
 /**
- * One of the app's own drawings, named by the emoji that shows it ("☀️", "🌱",
- * "🔋"). It can only ever be a picture of the thing named.
+ * An emoji standing for a thing. No longer used: validateBoardUpdate never
+ * lets one onto the board, and the boards draw the thing's name instead.
  */
 export type Picture = string;
 
@@ -66,6 +70,26 @@ export type DiagramShape =
   /** A bar cut into equal parts with some shaded, for fractions. */
   | { type: 'bar'; x: number; y: number; w: number; h: number; parts: number; shaded: number; color?: BoardColor };
 
+/** The shape of a box in a chart: "diamond" asks a question, "note" is an aside, "round" and "circle" are softer boxes. */
+export const CHART_SHAPES = ['box', 'round', 'diamond', 'circle', 'note'] as const;
+export type ChartShape = (typeof CHART_SHAPES)[number];
+
+/** One box of a chart. */
+export interface ChartNode {
+  id: string;
+  text: string;
+  shape?: ChartShape;
+  color?: BoardColor;
+  picture?: Picture;
+}
+
+/** An arrow of a chart, from one box to another, with a word or two along it ("yes", "no", "heating"). */
+export interface ChartLink {
+  from: string;
+  to: string;
+  label?: string;
+}
+
 export interface GraphSeries {
   points: Point[];
   style?: 'line' | 'points';
@@ -100,21 +124,32 @@ export type BoardBlock =
    * the block grows: lines it does not have yet are added to it.
    */
   | { kind: 'notes'; id: string; title?: string; points: string[] }
-  /** Two to four kinds, cases or examples side by side, each with its own picture. */
+  /**
+   * The textbook's own words for what the plain-English notes explain: a side
+   * note of terms and definitions as the student will write them in an exam,
+   * each line "Term: definition". It grows a line at a time, like notes.
+   */
+  | { kind: 'textbook'; id: string; points: string[] }
+  /** Two to four kinds, cases or examples side by side, each in its own box. */
   | { kind: 'panels'; id: string; panels: Panel[] }
   /** A process, a chain of cause and effect or, with `loop`, a cycle: steps joined by arrows. */
   | { kind: 'flow'; id: string; steps: FlowStep[]; loop?: boolean; caption?: string }
   /**
    * One thing in the middle, with what goes into it, comes out of it or
-   * belongs to it on either side. With no labels it is simply a picture and
-   * its name.
+   * belongs to it on either side. With no labels it is simply its name, ringed.
    */
   | { kind: 'labelled'; id: string; picture?: Picture; title?: string; labels: PictureLabel[] }
   /**
    * A question with a few short answers the student can tap instead of saying
    * one. Which answer is right is never on the board: Ceeq judges the reply.
    */
-  | { kind: 'choice'; id: string; text?: string; options: string[] };
+  | { kind: 'choice'; id: string; text?: string; options: string[] }
+  /**
+   * A flowchart, a tree or a map of ideas: boxes joined by arrows, laid out by
+   * the app in rows from the top (or columns from the left), so that a box can
+   * lead to several others and a question can branch.
+   */
+  | { kind: 'chart'; id: string; title?: string; direction?: 'down' | 'right'; nodes: ChartNode[]; links: ChartLink[] };
 
 export type BoardBlockKind = BoardBlock['kind'];
 
@@ -143,12 +178,19 @@ export interface BoardState {
   born?: Record<string, number>;
   /** How many updates have added something so far. */
   updates?: number;
+  /** How many times the board has been wiped clean, so that a fresh board can be told from blocks replaced on this one. */
+  wipes?: number;
   /**
    * For a block that was replaced by a longer version of itself (notes, or a
    * list, with lines added): how many of its lines were there already. Those
    * stand as they are; only the new ones are written.
    */
   kept?: Record<string, number>;
+  /**
+   * A drawing sent again under a new id, as a fuller version of one already on
+   * the board, is drawn under the id it first had: each new id, with that id.
+   */
+  alias?: Record<string, string>;
 }
 
 export const EMPTY_BOARD: BoardState = { blocks: [], highlight: null };
@@ -162,15 +204,19 @@ export function applyBoardUpdate(board: BoardState, update: BoardUpdate): BoardS
   const wantsClear = update.clear === true || board.clearPending === true;
   // Wipe only when there is something to show instead; otherwise remember to.
   const wipe = wantsClear && adding;
-  const from: BoardState = wipe ? { ...EMPTY_BOARD, updates: board.updates } : { blocks: board.blocks, highlight: board.highlight, born: board.born, updates: board.updates, kept: board.kept };
-  const result = applyTo(from, update);
+  const from: BoardState = wipe
+    ? { ...EMPTY_BOARD, updates: board.updates }
+    : { blocks: board.blocks, highlight: board.highlight, born: board.born, updates: board.updates, kept: board.kept, alias: board.alias };
+  const result = { ...applyTo(from, update), wipes: (board.wipes ?? 0) + (wipe && board.blocks.length > 0 ? 1 : 0) };
   return wantsClear && !adding && board.blocks.length > 0 ? { ...result, clearPending: true } : result;
 }
 
 function applyTo(board: BoardState, update: BoardUpdate): BoardState {
   let { blocks, highlight } = board;
+  const alias: Record<string, string> = { ...board.alias };
+  const idOf = (id: string) => alias[id] ?? id;
   if (update.remove?.length) {
-    const gone = new Set(update.remove);
+    const gone = new Set(update.remove.map(idOf));
     blocks = blocks.filter((b) => !gone.has(b.id));
     if (highlight && gone.has(highlight)) highlight = null;
   }
@@ -178,16 +224,23 @@ function applyTo(board: BoardState, update: BoardUpdate): BoardState {
   const updates = (board.updates ?? 0) + (adding ? 1 : 0);
   const stamped: Record<string, number> = {};
   const standing: Record<string, number> = {};
-  for (const incoming of update.add ?? []) {
+  for (const sent of inReadingOrder(update.add ?? [])) {
+    // A drawing that draws again most of one already up, or notes that say again all of the notes
+    // already up, are that block grown, not a second copy of it.
+    if (!blocks.some((b) => b.id === idOf(sent.id))) {
+      const earlier = blocks.find((b) => grows(b, sent));
+      if (earlier) alias[sent.id] = earlier.id;
+    }
+    const incoming = idOf(sent.id) === sent.id ? sent : { ...sent, id: idOf(sent.id) };
     const index = blocks.findIndex((b) => b.id === incoming.id);
     const old = index === -1 ? undefined : blocks[index];
     const block = old ? grown(old, incoming) : incoming;
-    blocks = old ? blocks.map((b, i) => (i === index ? block : b)) : [...blocks, block];
+    blocks = old ? blocks.map((b, i) => (i === index ? block : b)) : added(blocks, block);
     stamped[block.id] = updates;
     standing[block.id] = old ? sharedLines(old, block) : 0;
   }
   if (blocks.length > MAX_BOARD_BLOCKS) blocks = blocks.slice(-MAX_BOARD_BLOCKS);
-  if (update.highlight !== undefined) highlight = update.highlight;
+  if (update.highlight !== undefined) highlight = update.highlight === null ? null : idOf(update.highlight);
   // Only blocks still on the board keep their number.
   const born: Record<string, number> = {};
   const kept: Record<string, number> = {};
@@ -195,12 +248,76 @@ function applyTo(board: BoardState, update: BoardUpdate): BoardState {
     born[b.id] = stamped[b.id] ?? board.born?.[b.id] ?? 0;
     kept[b.id] = standing[b.id] ?? board.kept?.[b.id] ?? 0;
   }
-  return { blocks, highlight, born, updates, kept };
+  const aliases = Object.entries(alias).filter(([, id]) => id in born);
+  return { blocks, highlight, born, updates, kept, ...(aliases.length ? { alias: Object.fromEntries(aliases) } : {}) };
+}
+
+/** Whether `incoming`, sent under a new id, is `old` again with more in it. */
+function grows(old: BoardBlock, incoming: BoardBlock): boolean {
+  if (old.kind === 'diagram' && incoming.kind === 'diagram') return redraws(old, incoming);
+  if ((old.kind === 'notes' && incoming.kind === 'notes') || (old.kind === 'textbook' && incoming.kind === 'textbook')) {
+    return old.points.length > 0 && old.points.every((line) => incoming.points.includes(line));
+  }
+  return false;
+}
+
+/**
+ * Whether `incoming` is a fuller version of the diagram `old`: it has at least
+ * as many shapes, and draws again at least half of the old ones just where they
+ * were (their colour and label may change).
+ */
+function redraws(old: Extract<BoardBlock, { kind: 'diagram' }>, incoming: Extract<BoardBlock, { kind: 'diagram' }>): boolean {
+  const where = (shape: DiagramShape) => {
+    const rest: Record<string, unknown> = { ...shape };
+    for (const look of ['color', 'label', 'filled']) delete rest[look];
+    return JSON.stringify(rest);
+  };
+  const drawn = new Set(incoming.shapes.map(where));
+  const again = old.shapes.filter((shape) => drawn.has(where(shape))).length;
+  return old.shapes.length > 0 && incoming.shapes.length >= old.shapes.length && again * 2 >= old.shapes.length;
+}
+
+/**
+ * A block new to the board goes at the bottom, except that what explains the
+ * idea goes above the questions already at the bottom, so that a question stays
+ * the last thing on the page.
+ */
+function added(blocks: BoardBlock[], block: BoardBlock): BoardBlock[] {
+  if (isQuestion(block)) return [...blocks, block];
+  let at = blocks.length;
+  while (at > 0 && isQuestion(blocks[at - 1])) at--;
+  return [...blocks.slice(0, at), block, ...blocks.slice(at)];
+}
+
+const isQuestion = (block: BoardBlock) => readingRank(block) === 4;
+
+/**
+ * Where a block new to the board comes in a page read from top to bottom: the
+ * heading, then the reason or the problem, then the drawing, then what explains
+ * it, and a question to answer last.
+ */
+function readingRank(block: BoardBlock): number {
+  if (block.kind === 'heading') return 0;
+  if (block.kind === 'callout') return block.tone === 'why' || block.tone === 'problem' ? 1 : block.tone === 'question' ? 4 : 3;
+  if (block.kind === 'choice') return 4;
+  return DRAWINGS.has(block.kind) ? 2 : 3;
+}
+
+const DRAWINGS: ReadonlySet<BoardBlockKind> = new Set(['diagram', 'panels', 'flow', 'labelled', 'chart', 'graph', 'number_line', 'table']);
+
+/**
+ * The blocks of one update in the order they go down the board. Blocks sent
+ * together go in reading order, so a drawing comes above the lines that explain
+ * it whichever was listed first; otherwise the order they were sent in stands.
+ * Blocks already on the board keep their place either way.
+ */
+function inReadingOrder(add: BoardBlock[]): BoardBlock[] {
+  return add.map((block, i) => ({ block, i })).sort((a, b) => readingRank(a.block) - readingRank(b.block) || a.i - b.i).map(({ block }) => block);
 }
 
 /** The lines of a block that is written a line at a time. */
 function linesOf(block: BoardBlock): string[] | undefined {
-  return block.kind === 'notes' ? block.points : block.kind === 'list' ? block.items : undefined;
+  return block.kind === 'notes' || block.kind === 'textbook' ? block.points : block.kind === 'list' ? block.items : undefined;
 }
 
 /**
@@ -209,7 +326,7 @@ function linesOf(block: BoardBlock): string[] | undefined {
  * block already had stay, and those it did not have are added after them.
  */
 function grown(old: BoardBlock, incoming: BoardBlock): BoardBlock {
-  if (old.kind !== 'notes' || incoming.kind !== 'notes') return incoming;
+  if (!((old.kind === 'notes' && incoming.kind === 'notes') || (old.kind === 'textbook' && incoming.kind === 'textbook'))) return incoming;
   const points = [...old.points, ...incoming.points.filter((p) => !old.points.includes(p))].slice(-MAX_NOTES);
   return { ...incoming, points };
 }
@@ -242,7 +359,7 @@ export function startTopic(board: BoardState, since: number): BoardState {
     kept[b.id] = board.kept?.[b.id] ?? 0;
   }
   const highlight = board.highlight && fresh.some((b) => b.id === board.highlight) ? board.highlight : null;
-  return { blocks: fresh, highlight, born, kept, updates: board.updates };
+  return { blocks: fresh, highlight, born, kept, updates: board.updates, wipes: board.wipes };
 }
 
 // ---------- Validation ----------
@@ -259,46 +376,67 @@ const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
+/** Words a model gives as a label that say where it goes, or that there is none, rather than what it says. */
+const NOT_A_LABEL = /^(none|no|null|nil|n\/a|false|true|hidden|below|above|under|over|left|right|top|bottom)$/i;
+
+// An emoji: one shown as a picture by default, or a symbol asked to be one, with its skin tone or joined parts;
+// or a flag. Symbols written as text (→, ↔, ✓) are not emoji and stay.
+const EMOJI = /(?:\p{Emoji_Presentation}|\p{Extended_Pictographic}️)[\u{1F3FB}-\u{1F3FF}]?(?:‍\p{Extended_Pictographic}️?)*️?|[\u{1F1E6}-\u{1F1FF}]{2}/gu;
+
+/** Text without its emoji, and without the gaps they leave. */
+export function withoutEmoji(text: string): string {
+  if (!EMOJI.test(text)) return text;
+  EMOJI.lastIndex = 0;
+  return text
+    .replace(EMOJI, ' ')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/ +([,.;:!?)])/g, '$1')
+    .replace(/\( +/g, '(')
+    .split('\n')
+    .map((line) => line.trim())
+    .join('\n')
+    .trim();
+}
+
 function str(v: unknown, max = MAX_TEXT): string | undefined {
   if (typeof v !== 'string') return undefined;
   // A quote the model escaped (Ohm\'s) is written as a plain quote.
-  const s = v.replace(/\\(['"])/g, '$1').trim().slice(0, max);
+  const s = withoutEmoji(v.replace(/\\(['"])/g, '$1')).slice(0, max).trim();
   return s || undefined;
 }
 
+/** Names the model sometimes uses for a pen the board has under another name. */
+const COLOR_NAMES: Record<string, BoardColor> = { purple: 'violet', grey: 'gray', gold: 'yellow', brown: 'amber' };
+
 function color(v: unknown): BoardColor | undefined {
-  return BOARD_COLORS.find((c) => c === v);
+  if (typeof v !== 'string') return undefined;
+  const name = v.trim().toLowerCase();
+  return BOARD_COLORS.find((c) => c === name) ?? COLOR_NAMES[name];
 }
 
-// One emoji: a pictograph, with its variation selector, skin tone or joined parts, or a flag.
-const EMOJI = /\p{Extended_Pictographic}\uFE0F?[\u{1F3FB}-\u{1F3FF}]?(?:\u200D\p{Extended_Pictographic}\uFE0F?)*|[\u{1F1E6}-\u{1F1FF}]{2}/u;
-
-// Names the model sometimes writes in place of the emoji itself.
-const PICTURE_NAMES: Record<string, Picture> = {
-  sun: '☀️', moon: '🌙', star: '⭐', earth: '🌍', globe: '🌍', cloud: '☁️', rain: '🌧️', snow: '❄️', ice: '🧊', water: '💧', drop: '💧',
-  fire: '🔥', flame: '🔥', lightning: '⚡', electricity: '⚡', wind: '🌬️', wave: '🌊', sea: '🌊', river: '🏞️', mountain: '⛰️', volcano: '🌋',
-  plant: '🌱', seedling: '🌱', leaf: '🍃', tree: '🌳', flower: '🌸', seed: '🌰', fruit: '🍎', apple: '🍎', food: '🍲', rice: '🍚',
-  animal: '🐾', cow: '🐄', dog: '🐕', bird: '🐦', fish: '🐟', insect: '🐜', bee: '🐝', butterfly: '🦋', frog: '🐸',
-  person: '🧑', student: '🧑‍🎓', teacher: '🧑‍🏫', farmer: '🧑‍🌾', scientist: '🧑‍🔬', people: '👥', family: '👪',
-  heart: '🫀', lungs: '🫁', brain: '🧠', eye: '👁️', ear: '👂', tooth: '🦷', bone: '🦴', hand: '✋', muscle: '💪', blood: '🩸',
-  cell: '🦠', bacteria: '🦠', virus: '🦠', dna: '🧬', microscope: '🔬', telescope: '🔭', magnet: '🧲', battery: '🔋', bulb: '💡',
-  lamp: '💡', plug: '🔌', thermometer: '🌡️', beaker: '🧪', 'test tube': '🧪', flask: '⚗️', atom: '⚛️', gear: '⚙️', rocket: '🚀',
-  satellite: '🛰️', car: '🚗', bus: '🚌', train: '🚆', bicycle: '🚲', cycle: '🚲', ship: '🚢', plane: '✈️', ball: '⚽', cricket: '🏏',
-  house: '🏠', home: '🏠', school: '🏫', factory: '🏭', hospital: '🏥', bank: '🏦', temple: '🛕', market: '🛒', farm: '🌾', field: '🌾',
-  book: '📖', pencil: '✏️', pen: '🖊️', ruler: '📏', clock: '⏰', calendar: '📅', money: '💰', coin: '🪙', scale: '⚖️', balance: '⚖️',
-  map: '🗺️', flag: '🚩', india: '🇮🇳', crown: '👑', scroll: '📜', law: '⚖️', vote: '🗳️', phone: '📱', computer: '💻', pot: '🍲',
-  kettle: '🫖', cup: '☕', glass: '🥛', spoon: '🥄', salt: '🧂', soap: '🧼', key: '🔑', lock: '🔒', bell: '🔔', mirror: '🪞',
-};
-
 /**
- * The picture the model named, or undefined. Only an emoji (or one of a few
- * plain names for one) is taken: a picture is never guessed at, because a wrong
- * one teaches the wrong thing.
+ * A polygon sent with a place and no corners, as models now and then send one
+ * (`{ type: 'polygon', x, y }`, often meaning a prism): drawn in the box at
+ * (x, y), `w` by `h` (100 by 100 if not given), as a triangle standing on its
+ * base, or with `sides` (4 to 8) as an even shape with that many sides.
  */
-function picture(v: unknown): Picture | undefined {
-  if (typeof v !== 'string') return undefined;
-  const found = EMOJI.exec(v);
-  return found ? found[0] : PICTURE_NAMES[v.trim().toLowerCase()];
+function corners(v: Record<string, unknown>): Point[] | undefined {
+  if (!num(v.x) || !num(v.y)) return undefined;
+  const w = num(v.w) ? clamp(v.w, 20, DIAGRAM_WIDTH) : num(v.r) ? clamp(v.r * 2, 20, DIAGRAM_WIDTH) : 100;
+  const h = num(v.h) ? clamp(v.h, 20, DIAGRAM_HEIGHT) : num(v.r) ? clamp(v.r * 2, 20, DIAGRAM_HEIGHT) : 100;
+  const n = num(v.sides) ? Math.round(clamp(v.sides, 3, 8)) : 3;
+  const at = (x: number, y: number): Point => ({ x: cx(v.x as number + x), y: cy(v.y as number + y) });
+  if (n === 3) return [at(w / 2, 0), at(0, h), at(w, h)];
+  return Array.from({ length: n }, (_, i) => {
+    const turn = (2 * Math.PI * i) / n - Math.PI / 2;
+    return at(w / 2 + (w / 2) * Math.cos(turn), h / 2 + (h / 2) * Math.sin(turn));
+  });
+}
+
+/** A picture given as the name of the thing ("battery", "test tube"): a word or two, and nothing else. */
+function nameOf(v: unknown): string | undefined {
+  const name = str(v, 30);
+  return name && /^\p{L}+(?:[ -]\p{L}+){0,2}$/u.test(name) && !NOT_A_LABEL.test(name) ? name : undefined;
 }
 
 function strings(v: unknown, max = MAX_ITEMS): string[] | undefined {
@@ -330,12 +468,16 @@ function shape(v: unknown): DiagramShape | null {
   if (!isObj(v)) return null;
   const common = { color: color(v.color) };
   switch (v.type) {
+    // A circle or box sent without its size (models now and then leave one out) is drawn at a middling size, not left off.
     case 'circle':
-      if (!num(v.x) || !num(v.y) || !num(v.r)) return null;
-      return optional<DiagramShape>({ type: 'circle', x: cx(v.x), y: cy(v.y), r: size(v.r) }, { ...common, filled: v.filled === true || undefined, label: str(v.label, 60) });
-    case 'rect':
-      if (!num(v.x) || !num(v.y) || !num(v.w) || !num(v.h)) return null;
-      return optional<DiagramShape>({ type: 'rect', x: cx(v.x), y: cy(v.y), w: size(v.w), h: size(v.h) }, { ...common, filled: v.filled === true || undefined, label: str(v.label, 60) });
+      if (!num(v.x) || !num(v.y)) return null;
+      return optional<DiagramShape>({ type: 'circle', x: cx(v.x), y: cy(v.y), r: num(v.r) ? size(v.r) : 30 }, { ...common, filled: v.filled === true || undefined, label: str(v.label, 60) });
+    case 'rect': {
+      if (!num(v.x) || !num(v.y)) return null;
+      const w = num(v.w) ? v.w : num(v.h) ? v.h * 2 : 100;
+      const h = num(v.h) ? v.h : w / 2;
+      return optional<DiagramShape>({ type: 'rect', x: cx(v.x), y: cy(v.y), w: size(w), h: size(h) }, { ...common, filled: v.filled === true || undefined, label: str(v.label, 60) });
+    }
     case 'line':
       if (!num(v.x1) || !num(v.y1) || !num(v.x2) || !num(v.y2)) return null;
       return optional<DiagramShape>(
@@ -343,7 +485,7 @@ function shape(v: unknown): DiagramShape | null {
         { ...common, arrow: v.arrow === true || undefined, dashed: v.dashed === true || undefined },
       );
     case 'polygon': {
-      const pts = points(v.points, true);
+      const pts = points(v.points, true) ?? corners(v);
       if (!pts || pts.length < 3) return null;
       return optional<DiagramShape>({ type: 'polygon', points: pts }, { ...common, filled: v.filled === true || undefined });
     }
@@ -354,9 +496,15 @@ function shape(v: unknown): DiagramShape | null {
       return optional<DiagramShape>({ type: 'text', x: cx(v.x), y: cy(v.y), text }, { ...common, size: num(v.size) ? clamp(v.size, 8, 48) : undefined });
     }
     case 'picture': {
-      const pic = picture(v.picture ?? v.emoji ?? v.text);
-      if (!num(v.x) || !num(v.y) || !pic) return null;
-      return optional<DiagramShape>({ type: 'picture', x: cx(v.x), y: cy(v.y), picture: pic }, { size: num(v.size) ? clamp(v.size, 16, 120) : undefined, label: str(v.label, 40) });
+      // There are no pictures: a picture of something is drawn as a box with its name, where it would have been.
+      // The name may be under "label" or "text", or be the picture itself ("battery"); a word such as "none" or
+      // "below" under "label" is not one, and an emoji alone names nothing.
+      if (!num(v.x) || !num(v.y)) return null;
+      const label = [v.label, v.text].map((l) => str(l, 40)).find((l) => l && !NOT_A_LABEL.test(l)) ?? nameOf(v.picture);
+      if (!label) return null;
+      const w = clamp(label.length * 8 + 24, 56, 170);
+      const h = 34;
+      return { type: 'rect', x: cx(v.x - w / 2), y: cy(v.y - h / 2), w, h, label };
     }
     case 'pie':
     case 'bar': {
@@ -388,6 +536,15 @@ const KIND_ALIASES: Record<string, Obj> = {
   keypoints: { kind: 'notes' },
   key_points: { kind: 'notes' },
   summary: { kind: 'notes' },
+  glossary: { kind: 'textbook' },
+  terms: { kind: 'textbook' },
+  key_terms: { kind: 'textbook' },
+  textbook_words: { kind: 'textbook' },
+  definitions: { kind: 'textbook' },
+  problem: { kind: 'callout', tone: 'problem' },
+  puzzle: { kind: 'callout', tone: 'problem' },
+  application: { kind: 'callout', tone: 'apply' },
+  apply: { kind: 'callout', tone: 'apply' },
   definition: { kind: 'callout', tone: 'remember' },
   note: { kind: 'callout', tone: 'remember' },
   why: { kind: 'callout', tone: 'why' },
@@ -410,20 +567,31 @@ const KIND_ALIASES: Record<string, Obj> = {
   options: { kind: 'choice' },
   choices: { kind: 'choice' },
   quiz: { kind: 'choice' },
+  flowchart: { kind: 'chart' },
+  tree: { kind: 'chart' },
+  mindmap: { kind: 'chart' },
+  mind_map: { kind: 'chart' },
+  concept_map: { kind: 'chart' },
+  classification: { kind: 'chart' },
 };
 
 /** Fills common slips: an alias kind, or content under a neighbouring field name. */
-function normalise(v: Obj): Obj {
+function normalise(raw: Obj): Obj {
+  // A block's kind given as its "type", or left out of a question with answers to choose from.
+  const v = raw.kind !== undefined ? raw : typeof raw.type === 'string' ? { ...raw, kind: raw.type } : Array.isArray(raw.options) ? { ...raw, kind: 'choice' } : raw;
   const alias = typeof v.kind === 'string' ? KIND_ALIASES[v.kind.toLowerCase()] : undefined;
   const out: Obj = alias ? { ...v, ...alias, tone: v.tone ?? alias.tone, ordered: v.ordered ?? alias.ordered } : { ...v };
-  // The contents of the three picture blocks, under the names models reach for.
+  // The contents of the three drawn blocks, under the names models reach for.
   if (out.kind === 'panels' && out.panels === undefined) out.panels = out.items ?? out.columns ?? out.cards;
   if (out.kind === 'flow' && out.steps === undefined) out.steps = out.items ?? out.stages;
   if (out.kind === 'labelled' && out.labels === undefined) out.labels = out.items ?? out.parts;
+  if (out.kind === 'textbook' && out.points === undefined) out.points = out.items ?? out.terms ?? out.lines ?? (typeof out.text === 'string' ? out.text.split(/\n+/) : undefined);
   if (out.kind === 'notes' && out.points === undefined) out.points = out.items ?? out.notes ?? out.lines ?? (typeof out.text === 'string' ? out.text.split(/\n+/) : undefined);
   if (out.kind === 'math' && out.latex === undefined) out.latex = out.text;
   if (out.kind === 'choice' && out.options === undefined) out.options = out.items ?? out.choices ?? out.answers;
   if (out.kind === 'choice' && out.text === undefined) out.text = out.question;
+  if (out.kind === 'chart' && out.nodes === undefined) out.nodes = out.boxes ?? out.items ?? out.steps;
+  if (out.kind === 'chart' && out.links === undefined) out.links = out.edges ?? out.arrows ?? out.connections;
   if ((out.kind === 'heading' || out.kind === 'text' || out.kind === 'callout') && out.text === undefined) {
     out.text = out.latex ?? (Array.isArray(out.items) ? out.items.join(' ') : undefined);
   }
@@ -506,13 +674,21 @@ function block(raw: unknown, fallbackId: string): BoardBlock | null {
       const points = strings(v.points, MAX_NOTES);
       return points ? optional<BoardBlock>({ kind: 'notes', id, points }, { title: str(v.title, 40) }) : null;
     }
+    case 'textbook': {
+      // A term given with its definition apart ({ term, meaning }) is written as one line.
+      const raw = (Array.isArray(v.points) ? v.points : []).map((p) =>
+        isObj(p) && typeof (p.term ?? p.word) === 'string' ? `${p.term ?? p.word}: ${p.meaning ?? p.definition ?? p.text ?? ''}` : p,
+      );
+      const points = strings(raw, MAX_NOTES);
+      return points ? { kind: 'textbook', id, points } : null;
+    }
     case 'panels': {
       const panels = (Array.isArray(v.panels) ? v.panels : []).filter(isObj).slice(0, 4).flatMap((p) => {
         const title = str(p.title ?? p.label ?? p.heading, 40);
         if (!title) return [];
-        return [optional<Panel>({ title }, { picture: picture(p.picture ?? p.emoji ?? p.icon), text: str(p.text ?? p.caption ?? p.note, 140), color: color(p.color) })];
+        return [optional<Panel>({ title }, { text: str(p.text ?? p.caption ?? p.note, 140), color: color(p.color) })];
       });
-      // One panel compares nothing, but is still a picture with its name and a line about it.
+      // One panel compares nothing, but is still a box with its name and a line about it.
       return panels.length ? { kind: 'panels', id, panels } : null;
     }
     case 'flow': {
@@ -522,7 +698,7 @@ function block(raw: unknown, fallbackId: string): BoardBlock | null {
         if (!isObj(s)) return [];
         const label = str(s.label ?? s.title ?? s.text, 40);
         if (!label) return [];
-        return [optional<FlowStep>({ label }, { picture: picture(s.picture ?? s.emoji ?? s.icon), note: str(s.note ?? s.caption, 80), then: str(s.then ?? s.arrow, 30) })];
+        return [optional<FlowStep>({ label }, { note: str(s.note ?? s.caption, 80), then: str(s.then ?? s.arrow, 30) })];
       });
       if (steps.length < 2) return null;
       // Only a cycle has anything happening after its last step.
@@ -538,14 +714,15 @@ function block(raw: unknown, fallbackId: string): BoardBlock | null {
         const arrow = l.arrow === 'in' || l.arrow === 'out' ? l.arrow : 'none';
         // Unless told: what goes in stands on the left, what comes out on the right, and the rest take sides by turns.
         const side = l.side === 'left' || l.side === 'right' ? l.side : arrow === 'in' ? 'left' : arrow === 'out' ? 'right' : i % 2 === 0 ? 'left' : 'right';
-        return [optional<PictureLabel>({ text, side, arrow }, { picture: picture(l.picture ?? l.emoji ?? l.icon) })];
+        return [{ text, side, arrow } satisfies PictureLabel];
       });
-      const pic = picture(v.picture ?? v.emoji);
-      const title = str(v.title ?? v.text, 40);
-      // The middle needs something to show: a picture, or failing that its name.
-      if (!pic && !title) return null;
-      return optional<BoardBlock>({ kind: 'labelled', id, labels }, { picture: pic, title });
+      // The middle needs its name, which a model now and then gives as its picture ("leaf").
+      const title = str(v.title ?? v.text, 40) ?? nameOf(v.picture);
+      if (!title) return null;
+      return { kind: 'labelled', id, labels, title };
     }
+    case 'chart':
+      return chart(v, id);
     case 'choice': {
       // Each answer once, and between two and four of them: one is not a choice.
       const options = [...new Set(strings(v.options, 6)?.map((o) => o.slice(0, 120)) ?? [])].slice(0, 4);
@@ -554,6 +731,35 @@ function block(raw: unknown, fallbackId: string): BoardBlock | null {
     default:
       return null;
   }
+}
+
+/** A chart's boxes (2 to 12, each id once) and the arrows between them, dropping any that point at a box it does not have. */
+function chart(v: Obj, id: string): BoardBlock | null {
+  const nodes: ChartNode[] = [];
+  const seen = new Set<string>();
+  (Array.isArray(v.nodes) ? v.nodes : []).slice(0, 12).forEach((raw, i) => {
+    const n: unknown = typeof raw === 'string' ? { text: raw } : raw;
+    if (!isObj(n)) return;
+    const text = str(n.text ?? n.label ?? n.title, 60);
+    const nid = typeof n.id === 'string' && ID_RE.test(n.id) && !seen.has(n.id) ? n.id : `n${i + 1}`;
+    if (!text || seen.has(nid)) return;
+    seen.add(nid);
+    const shape = CHART_SHAPES.find((s) => s === n.shape);
+    nodes.push(optional<ChartNode>({ id: nid, text }, { shape: shape && shape !== 'box' ? shape : undefined, color: color(n.color) }));
+  });
+  if (nodes.length < 2) return null;
+  const links: ChartLink[] = [];
+  const joined = new Set<string>();
+  for (const raw of (Array.isArray(v.links) ? v.links : []).slice(0, 20)) {
+    if (!isObj(raw)) continue;
+    const from = raw.from ?? raw.source;
+    const to = raw.to ?? raw.target;
+    if (typeof from !== 'string' || typeof to !== 'string' || from === to || !seen.has(from) || !seen.has(to) || joined.has(`${from}>${to}`)) continue;
+    joined.add(`${from}>${to}`);
+    links.push(optional<ChartLink>({ from, to }, { label: str(raw.label ?? raw.text, 30) }));
+  }
+  const direction = v.direction === 'right' || v.direction === 'across' ? 'right' : undefined;
+  return optional<BoardBlock>({ kind: 'chart', id, nodes, links }, { title: str(v.title, 60), direction });
 }
 
 /** Axes that take in every point of the series, or undefined when there are no points to fit. */
@@ -617,11 +823,11 @@ const colorSchema = { type: 'string', enum: [...BOARD_COLORS] };
 export const WHITEBOARD_TOOL = {
   name: 'whiteboard',
   description:
-    'Update the whiteboard next to you. Blocks are laid out automatically and are drawn in front of the student, one after another, as you speak. In any text, wrap the one key term of a line in ==double equals== to mark it with a highlighter, e.g. "Current is the ==flow of charge==". Every explanation needs a visual block (panels, flow, labelled, diagram, graph, number_line or table), not only text. A "picture" is always ONE emoji that plainly shows the thing itself (☀️ sun, 🌱 plant, 💧 water, 🔥 flame, 🔋 battery, 💡 bulb, 🧲 magnet, 🫀 heart, 🌍 earth, 🏭 factory); leave it out when no emoji shows the thing. Keep text short. Re-using an id replaces that block, so you can build a diagram up step by step.',
+    'Update the whiteboard next to you. Blocks are laid out automatically and are drawn in front of the student, one after another, as you speak. In any text, wrap the one key term of a line in ==double equals== to mark it with a highlighter, e.g. "Current is the ==flow of charge==". The board is one page read from top to bottom: blocks go down it in the order you first add them, each drawing across the full width with what explains it written under it. Every explanation needs a drawn block (flow, chart, labelled, panels, diagram, graph, number_line or table), not only text. Never use emoji anywhere: draw the thing and write its name. Keep text short. Re-using an id replaces that block, so you can build a diagram up step by step.',
   parametersJsonSchema: {
     type: 'object',
     properties: {
-      clear: { type: 'boolean', description: 'Wipe the board first. Do this when starting a new topic.' },
+      clear: { type: 'boolean', description: 'Wipe the board first. The app wipes it by itself when you start the next goal, so only do this where your instructions say to.' },
       remove: { type: 'array', items: { type: 'string' }, description: 'Ids of blocks to remove.' },
       highlight: {
         type: 'string',
@@ -635,9 +841,9 @@ export const WHITEBOARD_TOOL = {
           properties: {
             kind: {
               type: 'string',
-              enum: ['heading', 'text', 'math', 'list', 'callout', 'table', 'number_line', 'graph', 'diagram', 'panels', 'flow', 'labelled', 'notes', 'choice'],
+              enum: ['heading', 'text', 'math', 'list', 'callout', 'table', 'number_line', 'graph', 'diagram', 'panels', 'flow', 'chart', 'labelled', 'notes', 'textbook', 'choice'],
               description:
-                'panels: kinds, cases or examples side by side. flow: a process, cause and effect, or a cycle, as steps joined by arrows. labelled: one thing in the middle with what goes in, comes out or belongs to it on either side. notes: the lines the student should copy down for the goal you are teaching. choice: a question you are asking, with 2 to 4 short answers the student can tap instead of saying one.',
+                'panels: kinds, cases or examples side by side. flow: a process, cause and effect, or a cycle, as steps joined by arrows, one after another. chart: a flowchart that branches (a question in a diamond, with arrows for "yes" and "no"), a tree that sorts things into kinds (matter into pure substances and mixtures, and those into theirs), or a map of how ideas connect. labelled: one thing in the middle with what goes in, comes out or belongs to it on either side. notes: the lines the student should copy down for the goal you are teaching, in plain words. textbook: the words of the textbook, written under the notes, each line "Term: its definition as the textbook gives it", for exam answers. choice: a question you are asking, with 2 to 4 short answers the student can tap instead of saying one.',
             },
             id: { type: 'string', description: 'Short unique id, e.g. "def1".' },
             text: { type: 'string', description: 'heading, text, callout, and the question of a choice. Inline maths goes between $...$.' },
@@ -652,7 +858,7 @@ export const WHITEBOARD_TOOL = {
             tone: {
               type: 'string',
               enum: [...CALLOUT_TONES],
-              description: 'callout style. "why" is for saying why the lesson or idea matters.',
+              description: 'callout style. "why" is for saying why the lesson or idea matters. "problem" poses the everyday puzzle or question a goal answers. "apply" shows where the idea is used, or uses it to solve something.',
             },
             headers: { type: 'array', items: { type: 'string' }, description: 'table column headers (max 6).' },
             rows: { type: 'array', items: { type: 'array', items: { type: 'string' } }, description: 'table rows.' },
@@ -691,7 +897,6 @@ export const WHITEBOARD_TOOL = {
                 type: 'object',
                 properties: {
                   title: { type: 'string', description: 'Its name, 1 to 3 words.' },
-                  picture: { type: 'string', description: 'One emoji that shows it.' },
                   text: { type: 'string', description: 'One short line about it.' },
                   color: colorSchema,
                 },
@@ -705,7 +910,6 @@ export const WHITEBOARD_TOOL = {
                 type: 'object',
                 properties: {
                   label: { type: 'string', description: 'The step, 1 to 3 words.' },
-                  picture: { type: 'string', description: 'One emoji that shows it.' },
                   note: { type: 'string', description: 'A few words under the step.' },
                   then: { type: 'string', description: 'What happens on the way to the next step, 1 or 2 words written along the arrow, e.g. "evaporation".' },
                 },
@@ -713,14 +917,37 @@ export const WHITEBOARD_TOOL = {
               },
             },
             loop: { type: 'boolean', description: 'flow: the last step leads back to the first, making a cycle.' },
+            nodes: {
+              type: 'array',
+              description: 'chart: 2 to 12 boxes. The app lays them out, from the top down: give no positions.',
+              items: {
+                type: 'object',
+                properties: {
+                  id: { type: 'string', description: 'Short id, used by links.' },
+                  text: { type: 'string', description: 'What the box says, 1 to 6 words.' },
+                  shape: { type: 'string', enum: [...CHART_SHAPES], description: 'box (the default), round for a start or an end, diamond for a question, circle, or note for an aside.' },
+                  color: colorSchema,
+                },
+                required: ['id', 'text'],
+              },
+            },
+            links: {
+              type: 'array',
+              description: 'chart: arrows between boxes, by their ids, with a word or two along an arrow if it needs one ("yes", "no", "heat").',
+              items: {
+                type: 'object',
+                properties: { from: { type: 'string' }, to: { type: 'string' }, label: { type: 'string' } },
+                required: ['from', 'to'],
+              },
+            },
+            direction: { type: 'string', enum: ['down', 'right'], description: 'chart: from the top down (the default), or from left to right.' },
             points: {
               type: 'array',
               items: { type: 'string' },
               description:
-                'notes: the lines of the notes, each a complete statement of at most twelve words (inline $maths$ allowed). Use one notes block for a goal, with the same id every time, and send it with all its lines so far and the new one last: only the new line is written.',
+                'notes: the lines of the notes, each a complete statement of at most twelve words (inline $maths$ allowed). Use one notes block for a goal, with the same id every time, and send it with all its lines so far and the new one last: only the new line is written. textbook: lines "Term: the definition as the textbook words it", grown the same way under one id for the goal.',
             },
-            picture: { type: 'string', description: 'labelled: one emoji showing the thing in the middle.' },
-            title: { type: 'string', description: 'labelled: the name of the thing in the middle. notes: a heading for them, if "Notes" will not do.' },
+            title: { type: 'string', description: 'labelled: the name of the thing in the middle. notes: a heading for them, if "Notes" will not do. chart: a title over it.' },
             labels: {
               type: 'array',
               description:
@@ -729,7 +956,6 @@ export const WHITEBOARD_TOOL = {
                 type: 'object',
                 properties: {
                   text: { type: 'string', description: 'The label, a few words.' },
-                  picture: { type: 'string', description: 'One emoji that shows it.' },
                   side: { type: 'string', enum: ['left', 'right'] },
                   arrow: { type: 'string', enum: ['in', 'out', 'none'] },
                 },
@@ -739,12 +965,11 @@ export const WHITEBOARD_TOOL = {
             caption: { type: 'string', description: 'diagram or flow caption.' },
             shapes: {
               type: 'array',
-              description: `diagram shapes on a ${DIAGRAM_WIDTH}x${DIAGRAM_HEIGHT} canvas, origin top-left, y grows downward. Draw big: use most of the canvas with a 20px margin. Label things with text shapes placed just outside the figure (size 14). Recipes: triangle = polygon of 3 points + a text label at each vertex; angle or force = line with arrow; ray diagram = lines with arrow for rays, a vertical line for the mirror or lens, dashed line for the principal axis; circuit = rect/line segments with text labels; process or cycle = rects with label joined by arrow lines. pie/bar show fractions: parts equal slices, shaded of them coloured.`,
+              description: `diagram shapes on a ${DIAGRAM_WIDTH}x${DIAGRAM_HEIGHT} canvas, origin top-left, y grows downward. Draw big: use most of the canvas with a 20px margin. Draw the whole thing happening, not just the things: what goes in, what it passes through, and every part of what comes out, each named. Label things with text shapes placed just outside the figure (size 14). Recipes: triangle = polygon of 3 points + a text label at each vertex; angle or force = line with arrow; ray diagram = lines with arrow for rays, a vertical line for the mirror or lens, dashed line for the principal axis; circuit = rect/line segments with text labels; process or cycle = rects with label joined by arrow lines; dispersion of white light = a polygon triangle for the prism, a line with arrow for the white light going into its left face, then seven lines with arrows that leave its right face and go on out past the prism, spreading apart, coloured red, orange, yellow, green, blue, indigo and violet from the top down, each named with a text just past its arrow. To add to a diagram, send it again with the same id and all its shapes. pie/bar show fractions: parts equal slices, shaded of them coloured.`,
               items: {
                 type: 'object',
                 properties: {
-                  type: { type: 'string', enum: ['circle', 'rect', 'line', 'polygon', 'text', 'picture', 'pie', 'bar'] },
-                  picture: { type: 'string', description: 'picture: one emoji, drawn centred on x, y (size 40 unless given), with label under it.' },
+                  type: { type: 'string', enum: ['circle', 'rect', 'line', 'polygon', 'text', 'pie', 'bar'] },
                   x: { type: 'number' },
                   y: { type: 'number' },
                   r: { type: 'number' },
@@ -754,7 +979,7 @@ export const WHITEBOARD_TOOL = {
                   y1: { type: 'number' },
                   x2: { type: 'number' },
                   y2: { type: 'number' },
-                  points: { type: 'array', items: pointSchema },
+                  points: { type: 'array', items: pointSchema, description: 'polygon only: its corners, three or more ({x, y} each); a prism is a triangle of three' },
                   text: { type: 'string' },
                   label: { type: 'string' },
                   size: { type: 'number' },
