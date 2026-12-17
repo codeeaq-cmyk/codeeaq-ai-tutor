@@ -4,7 +4,7 @@ import "./teacher.css";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { BoardBlock, BoardState } from "@codeeaq/shared-types";
 import type { SpeechFeed } from "@/features/voice/spoken";
-import { Camera, clampCam, MAX_ZOOM, MIN_ZOOM, zoomAbout, type Cam } from "./camera";
+import { Camera, centredX, clampCam, fitZoomFor, sizeFits, zoomAbout, type Cam } from "./camera";
 import { cuesOf, partOf, rankOf } from "./cues";
 import { SpeechGate } from "./gate";
 import { FONT_PX } from "./ink";
@@ -20,8 +20,8 @@ import { mathHtml, tableHtml } from "./widgets";
 // front of the student, read from top to bottom: each drawing (a flowchart, a
 // diagram) drawn stroke by stroke across the page, and what explains it written
 // in handwriting under it, with the tutor's pen and name moving to wherever
-// they are writing. The student can scroll,
-// drag and pinch to look around, but not change anything; the board follows
+// they are writing. The student can scroll or
+// drag up and down to look around, but not change anything; the board follows
 // the pen until they do, and a button brings it back. A wiped board is not
 // lost: the next one starts below it.
 
@@ -51,11 +51,28 @@ interface Placed {
   origin: Vec;
   /** Each mark on the board (or on its way): its id, and what it looks like. */
   shapes: Map<string, { id: string; sig: string }>;
+  /** The ring round the block while the tutor is talking about it, if there is one. */
+  ring?: string;
+}
+
+/** A page of the board: one board's worth of writing, from a wipe to the next. */
+interface Page {
+  index: number;
+  top: number;
+  /** The blocks on it, in order, as last laid out. */
+  blocks: BoardBlock[];
+  placed: Map<string, Placed>;
 }
 
 const signature = (mark: Mark) => JSON.stringify({ ...mark, x: 0, y: 0 });
 const pageWidth = (isWide: boolean) => (isWide ? WIDE : NARROW);
 const boardWidth = (isWide: boolean) => 2 * MARGIN + pageWidth(isWide);
+/**
+ * Whether a board `screenW` pixels across takes the wide page: it must be wide
+ * enough, and the wide page at the student's size must still fit across it,
+ * since the board never goes off the sides (a larger size takes the narrow page).
+ */
+const takesWidePage = (screenW: number, size: number) => screenW >= WIDE_FROM && sizeFits(screenW, boardWidth(true), size);
 
 /** The tutor's pen, with their name beside it, where they are writing. */
 function TutorPen({ color, name }: { color: string; name: string }) {
@@ -84,19 +101,28 @@ export interface TeacherBoardProps {
   tutor: { id: string; name: string };
   /** The tutor's speech as the student hears it: diagrams are built up piece by piece as it comes to them (see gate.ts). */
   speech?: SpeechFeed;
+  /** How fast the tutor's voice plays (1 as spoken): the pen writes at the same pace. */
+  speed?: number;
 }
 
-export default function TeacherBoard({ board, empty, paused = false, hand = true, zoom = 1, agenda, onAnswer, tutor, speech }: TeacherBoardProps) {
+export default function TeacherBoard({ board, empty, paused = false, hand = true, zoom = 1, agenda, onAnswer, tutor, speech, speed = 1 }: TeacherBoardProps) {
   const penColor = PEN_COLOR[tutor.id] ?? "#4f46e5";
   const [ready, setReady] = useState(false);
   const [follow, setFollow] = useState(true);
   const [showPath, setShowPath] = useState(true);
-  const [wide, setWide] = useState(true);
+  /** How wide the board is on screen, in pixels. */
+  const [screenW, setScreenW] = useState(0);
+  const wide = takesWidePage(screenW, zoom);
   const followRef = useRef(true);
   const wideRef = useRef(true);
   const zoomRef = useRef(zoom);
   const placed = useRef(new Map<string, Placed>());
   const page = useRef({ index: 0, top: MARGIN, wipes: board.wipes ?? 0 });
+  /** The pages before this one, which stay up above it, and the blocks on this one as last laid out. */
+  const pastPages = useRef<Page[]>([]);
+  const pageBlocks = useRef<BoardBlock[]>([]);
+  /** How wide the page is that the board's blocks were laid out for, in board units. */
+  const laidOutAt = useRef(pageWidth(true));
   const highlight = useRef<{ block: string | null; id: string | null }>({ block: null, id: null });
   /** The top of the page the pen is on: following it, the camera does not go back up past it. */
   const floorRef = useRef(0);
@@ -168,11 +194,8 @@ export default function TeacherBoard({ board, empty, paused = false, hand = true
     [screen, store],
   );
 
-  /** The zoom that shows the board's full width, times the student's own zoom. */
-  const fitZoom = useCallback(() => {
-    const { w } = screen();
-    return Math.min(1.25, Math.max(MIN_ZOOM, w / boardWidth(wideRef.current))) * zoomRef.current;
-  }, [screen]);
+  /** The zoom that shows the board's full width, times the student's own size, never wider than the screen. */
+  const fitZoom = useCallback(() => fitZoomFor(screen().w, boardWidth(wideRef.current), zoomRef.current), [screen]);
 
   /** Moves the camera to keep `bounds` on screen, at the zoom that shows the board's full width. */
   const keepInView = useCallback(
@@ -181,7 +204,6 @@ export default function TeacherBoard({ board, empty, paused = false, hand = true
       const { w, h } = screen();
       if (!w || !h) return;
       const z = fitZoom();
-      const viewW = w / z;
       const cam = camera.get();
       let top = -cam.y;
       // The answers to tap, when they are up, cover the foot of the board: what is written stays above them.
@@ -198,7 +220,7 @@ export default function TeacherBoard({ board, empty, paused = false, hand = true
           top = Math.max(top, bounds.y - viewH + Math.min(bounds.h, viewH * 0.6) + 60 / z);
         }
       }
-      const left = Math.max(0, (viewW - boardWidth(wideRef.current)) / 2);
+      const left = centredX(w, z, boardWidth(wideRef.current));
       top = Math.max(top, floorRef.current - 40 / z);
       const next = { x: left, y: -Math.max(0, top), z };
       if (Math.abs(next.x - cam.x) < 1 && Math.abs(next.y - cam.y) < 1 && Math.abs(next.z - cam.z) < 0.001) return;
@@ -217,6 +239,7 @@ export default function TeacherBoard({ board, empty, paused = false, hand = true
     return () => gate.dispose();
   }, [gate]);
   useEffect(() => pen.setPaused(paused), [pen, paused]);
+  useEffect(() => pen.setPace(speed), [pen, speed]);
 
   /** The student has taken the camera: the board stops following the pen. */
   const stopFollowing = useCallback(() => {
@@ -226,94 +249,64 @@ export default function TeacherBoard({ board, empty, paused = false, hand = true
     setFollow(false);
   }, [camera]);
 
+  useEffect(() => {
+    wideRef.current = wide;
+  }, [wide]);
+
   // The board's width on screen decides the width of its page, and how far the camera zooms to show it.
   useEffect(() => {
     const el = viewportRef.current!;
-    const measure = () => {
-      wideRef.current = el.clientWidth >= WIDE_FROM;
-      setWide(wideRef.current);
-    };
+    const measure = () => setScreenW(el.clientWidth);
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
 
-  // The student looks round the board: the wheel scrolls (with Ctrl, or a pinch on a touchpad, it zooms), a finger
-  // or the mouse drags it, two fingers pinch it, and the arrow keys move it when it has the keyboard.
+  // The student moves up and down the board, never sideways: the wheel scrolls it, a finger or the mouse drags
+  // it, and the arrow keys move it when it has the keyboard. Ctrl with the wheel, and a pinch, are left to the
+  // browser, which makes the whole page bigger; the board then fits itself to its new width.
   useEffect(() => {
     const el = viewportRef.current!;
     const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) return;
       e.preventDefault();
+      const unit = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? el.clientHeight : 1;
+      // Shift turns the wheel sideways in most apps; here there is only up and down.
+      const dy = (e.deltaY || (e.shiftKey ? e.deltaX : 0)) * unit;
+      if (!dy) return;
       stopFollowing();
       const cam = camera.get();
-      const unit = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? el.clientHeight : 1;
-      if (e.ctrlKey || e.metaKey) {
-        const rect = el.getBoundingClientRect();
-        const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, cam.z * Math.exp(-e.deltaY * unit * 0.01)));
-        camera.set(keepOnBoard(zoomAbout(cam, z, e.clientX - rect.left, e.clientY - rect.top)));
-        return;
-      }
-      const dx = (e.shiftKey ? e.deltaY : e.deltaX) * unit;
-      const dy = (e.shiftKey ? 0 : e.deltaY) * unit;
-      camera.set(keepOnBoard({ x: cam.x - dx / cam.z, y: cam.y - dy / cam.z, z: cam.z }));
+      camera.set(keepOnBoard({ ...cam, y: cam.y - dy / cam.z }));
     };
 
-    const pointers = new Map<number, { x: number; y: number }>();
-    let start: { x: number; y: number } | null = null;
+    // One finger (or the mouse) moves the board; a second finger is left alone.
+    let finger: { id: number; startY: number; y: number } | null = null;
     let moving = false;
-    let pinch: { dist: number; mid: { x: number; y: number } } | null = null;
-    const pinchNow = () => {
-      const [a, b] = [...pointers.values()];
-      return { dist: Math.hypot(b.x - a.x, b.y - a.y) || 1, mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } };
-    };
     const onDown = (e: PointerEvent) => {
       if (e.pointerType === "mouse" && e.button !== 0) return;
+      if (finger) return;
       el.setPointerCapture(e.pointerId);
-      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (pointers.size === 1) {
-        start = { x: e.clientX, y: e.clientY };
-        moving = false;
-      }
-      if (pointers.size === 2) {
-        stopFollowing();
-        moving = true;
-        pinch = pinchNow();
-      }
+      finger = { id: e.pointerId, startY: e.clientY, y: e.clientY };
+      moving = false;
     };
     const onMove = (e: PointerEvent) => {
-      const was = pointers.get(e.pointerId);
-      if (!was) return;
-      const now = { x: e.clientX, y: e.clientY };
-      pointers.set(e.pointerId, now);
-      if (!moving && start && Math.hypot(now.x - start.x, now.y - start.y) < DRAG_FROM) return;
+      if (!finger || e.pointerId !== finger.id) return;
+      const was = finger.y;
+      finger.y = e.clientY;
+      if (!moving && Math.abs(e.clientY - finger.startY) < DRAG_FROM) return;
       if (!moving) {
         moving = true;
         stopFollowing();
         el.classList.add("is-dragging");
       }
       const cam = camera.get();
-      if (pointers.size >= 2 && pinch) {
-        const next = pinchNow();
-        const rect = el.getBoundingClientRect();
-        const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, (cam.z * next.dist) / pinch.dist));
-        // The point of the board between the fingers stays between them.
-        const bx = (pinch.mid.x - rect.left) / cam.z - cam.x;
-        const by = (pinch.mid.y - rect.top) / cam.z - cam.y;
-        camera.set(keepOnBoard({ x: (next.mid.x - rect.left) / z - bx, y: (next.mid.y - rect.top) / z - by, z }));
-        pinch = next;
-        return;
-      }
-      camera.set(keepOnBoard({ x: cam.x + (now.x - was.x) / cam.z, y: cam.y + (now.y - was.y) / cam.z, z: cam.z }));
+      camera.set(keepOnBoard({ ...cam, y: cam.y + (e.clientY - was) / cam.z }));
     };
     const onUp = (e: PointerEvent) => {
-      pointers.delete(e.pointerId);
-      if (pointers.size < 2) pinch = null;
-      if (pointers.size === 1) start = { ...[...pointers.values()][0] };
-      if (!pointers.size) {
-        start = null;
-        el.classList.remove("is-dragging");
-      }
+      if (!finger || e.pointerId !== finger.id) return;
+      finger = null;
+      el.classList.remove("is-dragging");
     };
     const onKey = (e: KeyboardEvent) => {
       const step = { ArrowDown: 60, ArrowUp: -60, PageDown: el.clientHeight * 0.8, PageUp: -el.clientHeight * 0.8 }[e.key];
@@ -398,22 +391,93 @@ export default function TeacherBoard({ board, empty, paused = false, hand = true
     };
   }, [hand]);
 
-  /** Where each block goes: one under another down the page, in the order they came, each drawing in the middle. */
+  /**
+   * Where each block of a page goes: one under another down the page from `top`, in the order they came, each
+   * drawing in the middle. Gives how far down the page reaches.
+   */
   const layout = useCallback(
-    (blocks: BoardBlock[]) => {
-      const width = pageWidth(wideRef.current);
-      let y = page.current.top;
+    (blocks: BoardBlock[], on: Map<string, Placed>, top: number) => {
+      const width = laidOutAt.current;
+      let y = top;
+      let bottom = top;
       for (const block of blocks) {
-        const p = placed.current.get(block.id);
+        const p = on.get(block.id);
         if (!p) continue;
         const x = CENTRED_KINDS.has(block.kind) ? Math.max(0, (width - p.sketch.w) / 2) : 0;
         p.origin = { x: MARGIN + x, y };
+        bottom = y + p.sketch.h;
         y += p.sketch.h + GAP_Y;
         store.place(p.group, p.origin);
       }
+      return bottom;
     },
     [store],
   );
+
+  /** How big a mark's writing comes out. */
+  const sizeOf = useCallback((mark: Mark) => (mark.type === "write" ? measure.text(mark.text, mark.size, mark.w, { bold: mark.bold, scale: mark.scale }) : undefined), [measure]);
+
+  /** The ring round a block's words and drawing themselves, not the whole width they could have taken. */
+  const ringFor = useCallback(
+    (block: string, sketch: Sketch): Mark => {
+      const ink = inkBox(sketch, measure);
+      return { type: "stroke", key: "ring", x: ink.x, y: ink.y, points: ring(ink.w, ink.h, `${block}:ring`), ink: "light-blue", thick: "l" };
+    },
+    [measure],
+  );
+
+  /**
+   * The whole board laid out again for a page `width` across, after the board's width on screen, the student's
+   * size or the kind of writing has changed: every block made to fit at once, without the pen going over it again,
+   * and the pages stacked one under another again. Nothing is left off the side of the board.
+   */
+  const relayout = useCallback(
+    (width: number) => {
+      laidOutAt.current = width;
+      const pages: Page[] = [...pastPages.current, { index: page.current.index, top: page.current.top, blocks: pageBlocks.current, placed: placed.current }];
+      let top = pages[0].top;
+      for (const pg of pages) {
+        pg.top = top;
+        for (const block of pg.blocks) {
+          const p = pg.placed.get(block.id);
+          if (!p) continue;
+          const sketch = sketchBlock(block, width, measure);
+          const shapes = new Map<string, { id: string; sig: string }>();
+          for (const mark of sketch.marks) {
+            const sig = signature(mark);
+            const old = p.shapes.get(mark.key);
+            const id = old?.id ?? markId(pg.index, block.id, p.born, mark.key);
+            shapes.set(mark.key, { id, sig });
+            if (old && old.sig === sig) {
+              store.moveMark(id, mark.x, mark.y);
+              continue;
+            }
+            // On the board already, or a new line of writing that has wrapped differently: it takes its new shape
+            // at once. A mark the pen has still to make is made in its new shape when the pen comes to it.
+            if (store.has(id) || !old) store.redo({ id, group: p.group, mark, size: sizeOf(mark) });
+          }
+          store.remove([...p.shapes].filter(([key]) => !shapes.has(key)).map(([, old]) => old.id));
+          p.sketch = sketch;
+          p.shapes = shapes;
+          if (p.ring && store.has(p.ring)) store.redo({ id: p.ring, group: p.group, mark: ringFor(block.id, sketch) });
+        }
+        top = layout(pg.blocks, pg.placed, top) + PAGE_GAP;
+      }
+      page.current.top = pages[pages.length - 1].top;
+      if (page.current.index > 0) floorRef.current = page.current.top;
+    },
+    [measure, store, sizeOf, ringFor, layout],
+  );
+
+  // A new width for the page, or the other kind of writing (whose words take other room), lays the board out again.
+  const laidOutWith = useRef<Measure | null>(null);
+  useEffect(() => {
+    if (!ready) return;
+    const width = pageWidth(wide);
+    if (width === laidOutAt.current && measure === laidOutWith.current) return;
+    laidOutWith.current = measure;
+    relayout(width);
+  }, [ready, wide, measure, relayout]);
 
   // The tutor's blocks, made into marks on the board: new ones drawn, changed ones redrawn, and those taken away rubbed out.
   useEffect(() => {
@@ -422,12 +486,16 @@ export default function TeacherBoard({ board, empty, paused = false, hand = true
     // A wiped board: what was on it stays above, and a fresh one starts below.
     if ((board.wipes ?? 0) !== page.current.wipes) {
       const bottom = store.bottom(page.current.top);
+      pastPages.current.push({ index: page.current.index, top: page.current.top, blocks: pageBlocks.current, placed: new Map(placed.current) });
+      pageBlocks.current = [];
       page.current = { index: page.current.index + 1, top: bottom + PAGE_GAP, wipes: board.wipes ?? 0 };
       placed.current.clear();
       highlight.current = { block: null, id: null };
       // Like a wiped board: the clean page fills the view, and what was before is up above if the student scrolls back.
-      const pageTop = page.current.top;
-      pen.enqueue(0, async () => keepInView({ x: 0, y: pageTop, w: 1, h: 1 }, { toTop: true }));
+      const index = page.current.index;
+      pen.enqueue(0, async () => {
+        if (page.current.index === index) keepInView({ x: 0, y: page.current.top, w: 1, h: 1 }, { toTop: true });
+      });
     }
 
     // Blocks taken off the board are rubbed out at once, before anything is written where they were
@@ -445,8 +513,7 @@ export default function TeacherBoard({ board, empty, paused = false, hand = true
       const born = board.born?.[block.id] ?? 0;
       const before = placed.current.get(block.id);
       if (before && before.born === born) continue;
-      const width = pageWidth(wideRef.current);
-      const sketch = sketchBlock(block, width, measure);
+      const sketch = sketchBlock(block, laidOutAt.current, measure);
       const shapes = new Map<string, { id: string; sig: string }>();
       const gone: string[] = [];
       const fresh: Mark[] = [];
@@ -481,7 +548,8 @@ export default function TeacherBoard({ board, empty, paused = false, hand = true
     }
 
     // Everything takes its place; what is on the board already slides there.
-    layout(board.blocks);
+    layout(board.blocks, placed.current, page.current.top);
+    pageBlocks.current = board.blocks;
 
     // Then the pen makes the new marks one after another: first what goes up at once (a heading, a line of
     // notes, the first piece of a drawing), then the pieces of drawings that wait for the tutor to reach them.
@@ -508,8 +576,7 @@ export default function TeacherBoard({ board, empty, paused = false, hand = true
           const p = stillWanted();
           if (!p) return;
           const now = p.sketch.marks.find((m) => m.key === mark.key) ?? mark;
-          const size = now.type === "write" ? measure.text(now.text, now.size, now.w, { bold: now.bold, scale: now.scale }) : undefined;
-          await pen.make(now, id, p.group, size);
+          await pen.make(now, id, p.group, sizeOf(now));
         },
         { lane: first.has(version) ? version : undefined, ready: ready && (() => !stillWanted() || ready()) },
       );
@@ -520,6 +587,8 @@ export default function TeacherBoard({ board, empty, paused = false, hand = true
     if (wanted !== highlight.current.block) {
       if (highlight.current.id) {
         const old = highlight.current.id;
+        const was = highlight.current.block ? placed.current.get(highlight.current.block) : undefined;
+        if (was?.ring === old) was.ring = undefined;
         pen.enqueue(300, () => pen.erase([old]));
       }
       highlight.current = { block: wanted, id: null };
@@ -527,21 +596,19 @@ export default function TeacherBoard({ board, empty, paused = false, hand = true
         const p = placed.current.get(wanted)!;
         const id = markId(page.current.index, `ring-${wanted}`, Date.now(), "ring");
         highlight.current.id = id;
-        // Round the words and drawing themselves, not the whole width they could have taken.
-        const ink = inkBox(p.sketch, measure);
-        const points = ring(ink.w, ink.h, `${wanted}:ring`);
-        const mark: Mark = { type: "stroke", key: "ring", x: ink.x, y: ink.y, points, ink: "light-blue", thick: "l" };
+        p.ring = id;
+        const mark = ringFor(wanted, p.sketch);
         pen.enqueue(Pen.timeOf(mark), async () => {
           const now = placed.current.get(wanted);
           if (!now || highlight.current.id !== id) return;
-          await pen.make(mark, id, now.group);
+          await pen.make(now.ring === id ? ringFor(wanted, now.sketch) : mark, id, now.group);
         });
       }
     }
-  }, [board, ready, pen, gate, store, measure, layout, keepInView]);
+  }, [board, ready, pen, gate, store, measure, layout, keepInView, sizeOf, ringFor]);
 
-  // A change of width or zoom shows the board at the new size: still following the pen, or, once the student
-  // has looked away, still looking at the same place.
+  // A change of width (any change: the board always fits across the screen) or size shows the board at the new
+  // size: still following the pen, or, once the student has looked away, still looking at the same place.
   useEffect(() => {
     if (!ready) return;
     if (followRef.current) {
@@ -550,7 +617,7 @@ export default function TeacherBoard({ board, empty, paused = false, hand = true
     }
     const { w, h } = screen();
     camera.set(keepOnBoard(zoomAbout(camera.get(), fitZoom(), w / 2, h / 2)));
-  }, [ready, wide, zoom, keepInView, keepOnBoard, fitZoom, camera, screen, pen]);
+  }, [ready, screenW, wide, zoom, keepInView, keepOnBoard, fitZoom, camera, screen, pen]);
 
   const closePath = useCallback(() => setShowPath(false), []);
 

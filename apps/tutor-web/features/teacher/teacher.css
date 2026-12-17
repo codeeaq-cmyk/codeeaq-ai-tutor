@@ -20,7 +20,8 @@
   background-color: var(--paper);
   background-image: radial-gradient(circle at 1.25px 1.25px, rgb(120 100 60 / 0.3) 1.25px, transparent 0);
   background-size: 24px 24px;
-  touch-action: none;
+  /* One finger moves the board up and down (see TeacherBoard); a pinch is left to the browser. */
+  touch-action: pinch-zoom;
   cursor: grab;
   user-select: none;
   -webkit-user-select: none;

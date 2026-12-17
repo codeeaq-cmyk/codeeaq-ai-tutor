@@ -36,7 +36,7 @@ const app =
     ...(process.env.NEXT_PUBLIC_FIREBASE_APP_ID ? { appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID } : {}),
   });
 
-/** Sign-in with Google, or by number and code. Students stay signed in on the device until they sign out. */
+/** Sign-in with Google. Students stay signed in on the device until they sign out. */
 export const auth = getAuth(app);
 /** Each student's profile and progress. The lite client is enough: the device copy gives speed and offline use. */
 export const db = existing ? getFirestore(app) : initializeFirestore(app, { ignoreUndefinedProperties: true });

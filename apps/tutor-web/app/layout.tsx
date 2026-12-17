@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Geist_Mono, Kalam, Plus_Jakarta_Sans, Shantell_Sans } from "next/font/google";
 import "katex/dist/katex.min.css";
 import { AuthGate } from "@/features/auth/AuthGate";
-import { LOGO_APPLE, LOGO_PNG, LOGO_SRC } from "@/lib/brand";
+import { LOGO_APPLE, LOGO_PNG, LOGO_TAB } from "@/lib/brand";
 import "./globals.css";
 
 // Friendly and easy to read at every size. Hindi and other scripts fall back to the device's own fonts.
@@ -38,7 +38,7 @@ export const metadata: Metadata = {
   // The tab of the browser and the home screen of a phone show the logo too.
   icons: {
     icon: [
-      { url: LOGO_SRC, type: "image/svg+xml" },
+      { url: LOGO_TAB, type: "image/png", sizes: "48x48" },
       { url: LOGO_PNG, type: "image/png", sizes: "192x192" },
     ],
     apple: [{ url: LOGO_APPLE, sizes: "180x180" }],

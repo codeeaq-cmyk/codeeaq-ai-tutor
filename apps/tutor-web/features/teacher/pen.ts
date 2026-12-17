@@ -52,6 +52,8 @@ export class Pen {
   private backlog = 0;
   private tip: Vec = { x: 0, y: 0 };
   private poll: ReturnType<typeof setTimeout> | null = null;
+  /** How fast the tutor is speaking, as the student chose: the pen keeps pace with it. */
+  private pace = 1;
 
   constructor(
     private store: MarkStore,
@@ -71,6 +73,11 @@ export class Pen {
 
   setPaused(paused: boolean) {
     this.paused = paused;
+  }
+
+  /** Writes and draws at `pace` times a hand's speed, to keep up with the tutor's voice at the speed chosen. */
+  setPace(pace: number) {
+    this.pace = pace > 0 ? pace : 1;
   }
 
   /** Whether the lesson is paused, and the pen with it. */
@@ -148,9 +155,9 @@ export class Pen {
     void this.next();
   }
 
-  /** How much faster than a hand the pen is going: up to three times when it has a lot to catch up. */
+  /** How much faster than a hand the pen is going: at the tutor's pace, and up to three times that when it has a lot to catch up. */
   private get speed() {
-    return Math.min(3, 1 + this.backlog / 7000);
+    return this.pace * Math.min(3, 1 + this.backlog / 7000);
   }
 
   /** Calls `frame` with the time gone from 0 to 1 over `ms`, counting only time the lesson was not paused. */

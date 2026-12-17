@@ -1,68 +1,34 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { CARD, Icon, Logo, PrimaryButton, SecondaryButton, Wordmark, type IconName } from "@/features/ui";
-import { signInWithCode, signInWithGoogle, useAccount } from "@/lib/account";
+import { CARD, Icon, Logo, Wordmark, type IconName } from "@/features/ui";
+import { signInWithGoogle, useAccount } from "@/lib/account";
 import { USING_EMULATORS } from "@/lib/firebase";
-import { normalisePhone } from "@/lib/phone";
 
-const CODE_LENGTH = 6;
-
-/**
- * Sign in with Google, or with a mobile number and its code. A student who
- * signs in by number is given a code with it, and nothing is sent by text.
- * `next` is where to go afterwards.
- */
+/** Sign in with a Google account, the only way in. `next` is where to go afterwards. */
 export function LoginScreen({ next }: { next: string }) {
   const router = useRouter();
   const account = useAccount();
-  const [number, setNumber] = useState("");
-  const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [google, setGoogle] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
-  const codeBox = useRef<HTMLInputElement>(null);
 
   const signedIn = account.status === "signed-in";
   useEffect(() => {
     if (signedIn) router.replace(next);
   }, [signedIn, next, router]);
 
-  async function onSubmit(e: FormEvent) {
-    e.preventDefault();
-    const phone = normalisePhone(number);
-    if (!phone) return setError("Enter your 10-digit mobile number.");
-    if (code.length !== CODE_LENGTH) return setError(`Enter your ${CODE_LENGTH}-digit code.`);
+  async function onGoogle() {
     setBusy(true);
     setError(null);
     try {
-      await signInWithCode(phone, code);
-      // Signed in: the effect above takes the student on.
+      // Signed in: the effect above takes the student on. Closed without signing in: nothing to say.
+      if (!(await signInWithGoogle())) setBusy(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong. Please try again.");
-      // Empty the box, so the next try starts clean instead of adding to the wrong digits.
-      setCode("");
       setBusy(false);
-      codeBox.current?.focus();
     }
   }
-
-  async function onGoogle() {
-    setGoogle({ busy: true, error: null });
-    setError(null);
-    try {
-      // Signed in: the effect above takes the student on. Closed without signing in: nothing to say.
-      if (!(await signInWithGoogle())) setGoogle({ busy: false, error: null });
-    } catch (err) {
-      setGoogle({ busy: false, error: err instanceof Error ? err.message : "Something went wrong. Please try again." });
-    }
-  }
-
-  const field =
-    "w-full rounded-xl border border-line bg-surface px-4 py-3.5 text-lg shadow-[inset_0_1px_2px_rgb(20_23_51/0.04)] outline-none transition-colors focus-within:border-accent focus-within:ring-4 focus-within:ring-accent/15";
-  // A number typed with its own country code replaces the +91 shown in front.
-  const ownCode = number.trim().startsWith("+");
 
   return (
     <main className="mx-auto grid min-h-screen w-full max-w-6xl gap-10 px-5 py-6 sm:py-10 lg:grid-cols-[1.05fr_1fr] lg:items-center lg:gap-16 lg:px-10">
@@ -79,84 +45,37 @@ export function LoginScreen({ next }: { next: string }) {
             <span className="skeleton h-10 w-10 rounded-full" />
           </div>
         ) : (
-          <form onSubmit={onSubmit} className={`mt-8 p-6 sm:p-8 lg:mt-0 ${CARD} shadow-lift`} noValidate>
-            <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Welcome back</h1>
-            <p className="mt-1.5 text-muted">Sign in with Google, or with your mobile number and the code you were given.</p>
+          <section className={`mt-8 p-6 sm:p-8 lg:mt-0 ${CARD} shadow-lift`} aria-labelledby="sign-in-title">
+            <h1 id="sign-in-title" className="text-2xl font-bold tracking-tight sm:text-3xl">
+              Welcome to Ceeq
+            </h1>
+            <p className="mt-1.5 text-muted">Sign in with your Google account to start learning.</p>
 
-            <SecondaryButton onClick={() => void onGoogle()} disabled={google.busy || busy} aria-describedby={google.error ? "google-error" : undefined} className="mt-7 w-full text-base">
-              <GoogleMark />
-              {google.busy ? "Opening Google…" : "Continue with Google"}
-            </SecondaryButton>
-            {google.error && (
-              <p id="google-error" role="alert" className="mt-2 text-sm font-medium text-(--ink-red)">
-                {google.error}
-              </p>
-            )}
-
-            <div className="mt-7 flex items-center gap-3 text-sm text-muted" aria-hidden>
-              <span className="h-px flex-1 bg-line" />
-              or use your number
-              <span className="h-px flex-1 bg-line" />
-            </div>
-
-            <label htmlFor="phone" className="mt-5 mb-2 block text-sm font-semibold">Mobile number</label>
-            <div className={`flex items-center gap-3 ${field}`}>
-              {!ownCode && <span className="select-none border-r border-line pr-3 font-medium text-muted">+91</span>}
-              <input
-                id="phone"
-                type="tel"
-                inputMode="tel"
-                autoComplete="username"
-                value={number}
-                onChange={(e) => {
-                  setNumber(e.target.value);
-                  setError(null);
-                }}
-                placeholder="98765 43210"
-                maxLength={20}
-                className="plain-focus min-w-0 flex-1 bg-transparent tracking-wide placeholder:text-muted/50"
-                aria-invalid={!!error}
-                aria-describedby={error ? "login-error" : undefined}
-              />
-            </div>
-
-            <label htmlFor="code" className="mt-5 mb-2 block text-sm font-semibold">Code</label>
-            <input
-              id="code"
-              ref={codeBox}
-              inputMode="numeric"
-              pattern="[0-9]*"
-              autoComplete="off"
-              value={code}
-              onChange={(e) => {
-                setCode(e.target.value.replace(/\D/g, "").slice(0, CODE_LENGTH));
-                setError(null);
-              }}
-              placeholder={"•".repeat(CODE_LENGTH)}
-              className={`${field} plain-focus text-center text-2xl font-semibold tracking-[0.5em] tabular-nums placeholder:text-muted/40`}
-              aria-invalid={!!error}
-              aria-describedby={error ? "login-error" : "code-help"}
-            />
-            <p id="code-help" className="mt-2 text-sm text-muted">The {CODE_LENGTH}-digit code that came with your invitation.</p>
-
-            <p id="login-error" role="alert" className="mt-2 min-h-5 text-sm font-medium text-(--ink-red)">
+            <button
+              type="button"
+              onClick={() => void onGoogle()}
+              disabled={busy}
+              aria-describedby={error ? "google-error" : undefined}
+              className="mt-7 inline-flex min-h-14 w-full items-center justify-center gap-3 rounded-xl border border-line bg-surface px-5 text-lg font-semibold shadow-card transition hover:-translate-y-0.5 hover:border-accent/40 hover:shadow-lift focus-visible:ring-4 focus-visible:ring-accent/20 active:translate-y-0 disabled:translate-y-0 disabled:opacity-60 disabled:shadow-card"
+            >
+              {busy ? <span className="h-5 w-5 animate-spin rounded-full border-2 border-line border-t-accent" aria-hidden /> : <GoogleMark />}
+              {busy ? "Opening Google…" : "Continue with Google"}
+            </button>
+            <p id="google-error" role="alert" className="mt-3 min-h-5 text-sm font-medium text-(--ink-red)">
               {error}
             </p>
-            <PrimaryButton type="submit" disabled={busy || !number.trim() || code.length !== CODE_LENGTH} className="mt-3 w-full text-lg">
-              {busy ? "Signing in…" : "Sign in"}
-              {!busy && <Icon name="send" className="h-5 w-5" />}
-            </PrimaryButton>
-            <p className="mt-5 flex items-start gap-2 text-sm text-muted">
+
+            <p className="mt-3 flex items-start gap-2 text-sm text-muted">
               <Icon name="lock" className="mt-0.5 h-4 w-4 shrink-0" />
-              Ceeq is by invitation for now. If you don’t have a code, ask the person who invited you.
+              Your class and lesson progress stay with your Google account, so you can carry on from any device.
             </p>
 
             {USING_EMULATORS && (
               <p className="mt-5 rounded-xl border border-dashed border-line bg-surface-2 px-4 py-3 text-sm text-muted">
-                Running locally, where any number works: the first code you use with a number becomes its code. Google opens a test window where you can make up an account.
+                Running locally: Google opens a test window where you can make up an account.
               </p>
             )}
-          </form>
+          </section>
         )}
       </div>
     </main>

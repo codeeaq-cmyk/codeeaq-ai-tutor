@@ -1,0 +1,437 @@
+/* Explorers the tutor fills in, and activities for practice. They share the
+   explorer card (sims.css); these are their own parts. Sizes are board units. */
+
+/* While the tutor explains, the student watches: the badge says so and the controls are shown, not used. */
+.sim-badge.is-watch {
+  background: #fff7ed;
+  color: var(--ink-orange);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--ink-orange) 35%, transparent);
+}
+.sim-control.is-locked {
+  opacity: 0.72;
+}
+.sim-control.is-locked .sim-range {
+  cursor: default;
+}
+.sim-control.is-locked .sim-range::-webkit-slider-thumb {
+  border-color: var(--ink-gray);
+}
+.sim-range:disabled::-webkit-slider-runnable-track {
+  background: linear-gradient(to right, var(--ink-gray) var(--fill), #e5e7f2 var(--fill));
+}
+.sim-options button:disabled {
+  cursor: default;
+}
+.sim-replay.is-solid {
+  background: var(--ink-accent);
+  color: #fff;
+}
+.sim-replay.is-solid:hover {
+  background: color-mix(in srgb, var(--ink-accent) 88%, black);
+}
+.sim-replay:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* Graph: the curves now, each in its colour. */
+.explore-equations {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  flex-wrap: nowrap;
+  gap: 2px;
+  overflow: hidden;
+}
+.explore-equation {
+  font-size: 23px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+}
+
+/* Process: stages in boxes, the one being explained lit up, and a dot that travels to it. */
+.explore-process {
+  position: relative;
+}
+.explore-process-arrows {
+  position: absolute;
+  inset: 0;
+}
+.explore-stage {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 10px;
+  border-radius: 14px;
+  border: 2.5px solid var(--line);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+  transition:
+    background-color 400ms ease,
+    border-color 400ms ease,
+    box-shadow 400ms ease;
+}
+.explore-stage:disabled {
+  cursor: default;
+}
+.explore-stage.is-done {
+  border-color: color-mix(in srgb, var(--ink-green) 55%, white);
+  background: #f0fdf4;
+}
+.explore-stage.is-now {
+  border-color: var(--ink-accent);
+  background: #eef2ff;
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--ink-accent) 18%, transparent);
+}
+/* The stage's number, pinned to the box's top-left corner so the name has the whole box. */
+.explore-stage-n {
+  position: absolute;
+  left: -11px;
+  top: -11px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #eef0f7;
+  border: 2.5px solid #fff;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 800;
+}
+.explore-stage.is-now .explore-stage-n {
+  background: var(--ink-accent);
+  color: #fff;
+}
+.explore-stage.is-done .explore-stage-n {
+  background: var(--ink-green);
+  color: #fff;
+}
+.explore-stage-label {
+  font-size: 17px;
+  overflow-wrap: normal;
+  font-weight: 800;
+  line-height: 1.2;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.explore-token {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--ink-orange);
+  border: 3px solid #fff;
+  box-shadow: 0 2px 8px rgb(20 23 51 / 0.3);
+  transition: transform 900ms cubic-bezier(0.45, 0, 0.25, 1);
+  pointer-events: none;
+}
+.explore-detail {
+  box-sizing: border-box;
+  border-radius: 16px;
+  background: #eef2ff;
+  border-left: 6px solid var(--ink-accent);
+  padding: 12px 18px;
+  overflow: hidden;
+}
+.explore-detail-label {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--ink-accent);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.explore-detail-title {
+  font-size: 22px;
+  font-weight: 800;
+  margin-top: 2px;
+}
+.explore-detail p {
+  margin: 4px 0 0;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+.explore-steps {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.explore-steps-note {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--muted);
+  text-align: center;
+}
+
+/* Sentence: each word a chip in the colour of its job, its job written under it. */
+.explore-sentence {
+  position: relative;
+}
+.explore-words {
+  position: absolute;
+}
+.explore-word {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  transition:
+    transform 750ms cubic-bezier(0.45, 0, 0.25, 1),
+    opacity 450ms ease;
+}
+.explore-word.is-gone {
+  opacity: 0;
+  pointer-events: none;
+}
+.explore-word-text {
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  border-radius: 12px;
+  border: 2.5px solid var(--ink);
+  background: color-mix(in srgb, var(--ink) 9%, white);
+  color: var(--fg);
+  font-size: 20px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.explore-word-role {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.explore-forms {
+  align-content: center;
+}
+.explore-forms button {
+  flex: 1 1 140px;
+}
+.explore-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: center;
+  gap: 8px 10px;
+}
+.explore-legend span {
+  border-radius: 999px;
+  border: 2px solid var(--ink);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 800;
+  padding: 3px 12px;
+}
+
+/* Activities: chips to tap, groups to tap them into, and a list to put in order. */
+.explore-tray {
+  box-sizing: border-box;
+  border-radius: 16px;
+  border: 2px dashed var(--line);
+  background: #fbfcff;
+  padding: 10px 12px;
+  overflow: auto;
+}
+.explore-tray-label,
+.explore-group-name {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 8px;
+}
+.explore-group-name {
+  color: var(--fg);
+  font-size: 17px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.explore-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  min-height: 48px;
+}
+.explore-chip {
+  min-height: 48px;
+  border-radius: 12px;
+  border: 2.5px solid var(--line);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  font-size: 17px;
+  font-weight: 700;
+  padding: 0 14px;
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgb(20 23 51 / 0.08);
+  transition:
+    border-color 150ms ease,
+    transform 150ms ease;
+}
+.explore-chip:hover:not(:disabled) {
+  border-color: var(--ink-accent);
+}
+.explore-chip.is-picked {
+  border-color: var(--ink-accent);
+  background: #eef2ff;
+  transform: translateY(-2px);
+  box-shadow: 0 6px 14px rgb(79 70 229 / 0.22);
+}
+.explore-chip:disabled {
+  cursor: default;
+}
+.explore-chip.is-right,
+.explore-order-row.is-right {
+  border-color: var(--ink-green);
+  background: #f0fdf4;
+}
+.explore-chip.is-wrong,
+.explore-order-row.is-wrong {
+  border-color: var(--ink-red);
+  background: #fef2f2;
+}
+.explore-groups {
+  display: grid;
+  gap: 10px 12px;
+}
+.explore-group {
+  box-sizing: border-box;
+  border-radius: 16px;
+  border: 2.5px solid var(--line);
+  background: var(--surface);
+  padding: 10px 12px;
+  overflow: auto;
+  outline: none;
+  transition:
+    border-color 150ms ease,
+    background-color 150ms ease;
+}
+.explore-group.is-target {
+  border-color: color-mix(in srgb, var(--ink-accent) 55%, white);
+  background: #f8f9ff;
+  cursor: pointer;
+}
+.explore-group.is-target:hover,
+.explore-group:focus-visible {
+  border-color: var(--ink-accent);
+  background: #eef2ff;
+}
+.explore-tray.is-target {
+  border-color: var(--ink-accent);
+  cursor: pointer;
+}
+.explore-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+.explore-score {
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--ink-red);
+}
+.explore-score.is-all {
+  color: var(--ink-green);
+}
+.explore-order {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.explore-order-row {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 56px;
+  border-radius: 14px;
+  border: 2.5px solid var(--line);
+  background: var(--surface);
+  padding: 0 8px 0 12px;
+  transition:
+    border-color 150ms ease,
+    background-color 150ms ease;
+}
+.explore-order-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 18px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.explore-move {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  border: 2px solid var(--line);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  font-size: 20px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.explore-move:hover:not(:disabled) {
+  border-color: var(--ink-accent);
+  color: var(--ink-accent);
+}
+.explore-move:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+.explore-chip:focus-visible,
+.explore-move:focus-visible,
+.explore-stage:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--ink-accent) 45%, transparent);
+  outline-offset: 3px;
+}
+
+/* On a phone the board is shown smaller: the writing is bigger to make up for it. */
+.sim-card.is-narrow .explore-equation {
+  font-size: 26px;
+}
+.sim-card.is-narrow .explore-detail-title {
+  font-size: 25px;
+}
+.sim-card.is-narrow .explore-detail p,
+.sim-card.is-narrow .explore-order-text {
+  font-size: 21px;
+}
+.sim-card.is-narrow .explore-chip,
+.sim-card.is-narrow .explore-steps-note,
+.sim-card.is-narrow .explore-score {
+  font-size: 19px;
+}
+.sim-card.is-narrow .explore-word-text {
+  font-size: 22px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .explore-token,
+  .explore-word,
+  .explore-stage,
+  .explore-chip {
+    transition: none;
+  }
+}

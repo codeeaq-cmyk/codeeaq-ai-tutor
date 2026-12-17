@@ -10,3 +10,6 @@ export * from './lesson.js';
 export * from './revision.js';
 export * from './questions.js';
 export * from './tutors.js';
+export * from './sims.js';
+export * from './explorers.js';
+export * from './expr.js';

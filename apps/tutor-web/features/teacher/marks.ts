@@ -86,6 +86,18 @@ export class MarkStore {
     this.changed();
   }
 
+  /**
+   * Gives mark `id` a new shape where it is, as far drawn as it was (the board
+   * laid out again at a new width): or, for a mark not there before, puts it
+   * up already drawn.
+   */
+  redo(item: Item) {
+    const had = this.items.has(item.id);
+    this.items.set(item.id, item);
+    if (!had) this.drawn.set(item.id, 1);
+    this.changed();
+  }
+
   /** Moves a mark within its block. */
   moveMark(id: string, x: number, y: number) {
     const item = this.items.get(id);

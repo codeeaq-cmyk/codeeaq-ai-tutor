@@ -8,6 +8,18 @@
 // else), and so were emoji: a teacher draws the thing and names it. Emoji in
 // anything the model writes are taken out.
 
+import { cleanSimValues, SIM_NAMES, SIMS, simFromValues, simName, type SimName } from './sims.js';
+import {
+  ACTIVITY_KINDS,
+  EXPLORER_ALIASES,
+  explorerBlock,
+  isExplorerKind,
+  mergedExplorer,
+  sameExplorer,
+  SHOWN_KINDS,
+  type ExplorerBlock,
+} from './explorers.js';
+
 /** The pens on the board. With violet, indigo, yellow and orange, the seven colours of the spectrum can all be drawn. */
 export const BOARD_COLORS = ['accent', 'blue', 'green', 'amber', 'red', 'gray', 'violet', 'indigo', 'yellow', 'orange'] as const;
 export type BoardColor = (typeof BOARD_COLORS)[number];
@@ -149,7 +161,15 @@ export type BoardBlock =
    * the app in rows from the top (or columns from the left), so that a box can
    * lead to several others and a question can branch.
    */
-  | { kind: 'chart'; id: string; title?: string; direction?: 'down' | 'right'; nodes: ChartNode[]; links: ChartLink[] };
+  | { kind: 'chart'; id: string; title?: string; direction?: 'down' | 'right'; nodes: ChartNode[]; links: ChartLink[] }
+  /**
+   * An explorer (see sims.ts): a scene the student plays with, set to `values`.
+   * Sent again with other values, the same scene moves to them; values left out
+   * stay as they were.
+   */
+  | { kind: 'sim'; id: string; sim: SimName; values?: Record<string, number>; caption?: string }
+  /** Explorers the tutor fills in for any subject, and activities for practice (see explorers.ts). */
+  | ExplorerBlock;
 
 export type BoardBlockKind = BoardBlock['kind'];
 
@@ -255,6 +275,8 @@ function applyTo(board: BoardState, update: BoardUpdate): BoardState {
 /** Whether `incoming`, sent under a new id, is `old` again with more in it. */
 function grows(old: BoardBlock, incoming: BoardBlock): boolean {
   if (old.kind === 'diagram' && incoming.kind === 'diagram') return redraws(old, incoming);
+  if (old.kind === 'sim' && incoming.kind === 'sim') return old.sim === incoming.sim;
+  if (isExplorerKind(old.kind) && old.kind === incoming.kind) return sameExplorer(old as ExplorerBlock, incoming as ExplorerBlock);
   if ((old.kind === 'notes' && incoming.kind === 'notes') || (old.kind === 'textbook' && incoming.kind === 'textbook')) {
     return old.points.length > 0 && old.points.every((line) => incoming.points.includes(line));
   }
@@ -299,11 +321,11 @@ const isQuestion = (block: BoardBlock) => readingRank(block) === 4;
 function readingRank(block: BoardBlock): number {
   if (block.kind === 'heading') return 0;
   if (block.kind === 'callout') return block.tone === 'why' || block.tone === 'problem' ? 1 : block.tone === 'question' ? 4 : 3;
-  if (block.kind === 'choice') return 4;
-  return DRAWINGS.has(block.kind) ? 2 : 3;
+  if (block.kind === 'choice' || ACTIVITY_KINDS.has(block.kind)) return 4;
+  return DRAWINGS.has(block.kind) || SHOWN_KINDS.has(block.kind) ? 2 : 3;
 }
 
-const DRAWINGS: ReadonlySet<BoardBlockKind> = new Set(['diagram', 'panels', 'flow', 'labelled', 'chart', 'graph', 'number_line', 'table']);
+const DRAWINGS: ReadonlySet<BoardBlockKind> = new Set(['diagram', 'panels', 'flow', 'labelled', 'chart', 'graph', 'number_line', 'table', 'sim']);
 
 /**
  * The blocks of one update in the order they go down the board. Blocks sent
@@ -326,6 +348,13 @@ function linesOf(block: BoardBlock): string[] | undefined {
  * block already had stay, and those it did not have are added after them.
  */
 function grown(old: BoardBlock, incoming: BoardBlock): BoardBlock {
+  // An explorer set to new values keeps those it was not sent.
+  if (old.kind === 'sim' && incoming.kind === 'sim' && old.sim === incoming.sim) {
+    const values = { ...old.values, ...incoming.values };
+    const caption = incoming.caption ?? old.caption;
+    return optional<BoardBlock>({ kind: 'sim', id: incoming.id, sim: incoming.sim }, { values: Object.keys(values).length ? values : undefined, caption });
+  }
+  if (isExplorerKind(old.kind) && old.kind === incoming.kind) return mergedExplorer(old as ExplorerBlock, incoming as ExplorerBlock);
   if (!((old.kind === 'notes' && incoming.kind === 'notes') || (old.kind === 'textbook' && incoming.kind === 'textbook'))) return incoming;
   const points = [...old.points, ...incoming.points.filter((p) => !old.points.includes(p))].slice(-MAX_NOTES);
   return { ...incoming, points };
@@ -556,7 +585,6 @@ const KIND_ALIASES: Record<string, Obj> = {
   columns: { kind: 'panels' },
   cards: { kind: 'panels' },
   kinds: { kind: 'panels' },
-  process: { kind: 'flow' },
   sequence: { kind: 'flow' },
   chain: { kind: 'flow' },
   timeline: { kind: 'flow' },
@@ -573,13 +601,17 @@ const KIND_ALIASES: Record<string, Obj> = {
   mind_map: { kind: 'chart' },
   concept_map: { kind: 'chart' },
   classification: { kind: 'chart' },
+  simulation: { kind: 'sim' },
+  explorer: { kind: 'sim' },
+  interactive: { kind: 'sim' },
 };
 
 /** Fills common slips: an alias kind, or content under a neighbouring field name. */
 function normalise(raw: Obj): Obj {
   // A block's kind given as its "type", or left out of a question with answers to choose from.
   const v = raw.kind !== undefined ? raw : typeof raw.type === 'string' ? { ...raw, kind: raw.type } : Array.isArray(raw.options) ? { ...raw, kind: 'choice' } : raw;
-  const alias = typeof v.kind === 'string' ? KIND_ALIASES[v.kind.toLowerCase()] : undefined;
+  const said = typeof v.kind === 'string' ? v.kind.toLowerCase() : '';
+  const alias = KIND_ALIASES[said] ?? (EXPLORER_ALIASES[said] ? { kind: EXPLORER_ALIASES[said] } : undefined);
   const out: Obj = alias ? { ...v, ...alias, tone: v.tone ?? alias.tone, ordered: v.ordered ?? alias.ordered } : { ...v };
   // The contents of the three drawn blocks, under the names models reach for.
   if (out.kind === 'panels' && out.panels === undefined) out.panels = out.items ?? out.columns ?? out.cards;
@@ -592,6 +624,7 @@ function normalise(raw: Obj): Obj {
   if (out.kind === 'choice' && out.text === undefined) out.text = out.question;
   if (out.kind === 'chart' && out.nodes === undefined) out.nodes = out.boxes ?? out.items ?? out.steps;
   if (out.kind === 'chart' && out.links === undefined) out.links = out.edges ?? out.arrows ?? out.connections;
+  if (out.kind === 'sim' && out.sim === undefined) out.sim = out.name ?? out.topic ?? out.model ?? out.scene;
   if ((out.kind === 'heading' || out.kind === 'text' || out.kind === 'callout') && out.text === undefined) {
     out.text = out.latex ?? (Array.isArray(out.items) ? out.items.join(' ') : undefined);
   }
@@ -602,10 +635,15 @@ function normalise(raw: Obj): Obj {
   return out;
 }
 
-function block(raw: unknown, fallbackId: string): BoardBlock | null {
+function block(raw: unknown, fallbackId: string, onBoard?: readonly BoardBlock[], why: string[] = []): BoardBlock | null {
   if (!isObj(raw)) return null;
   const v = normalise(raw);
   const id = typeof v.id === 'string' && ID_RE.test(v.id) ? v.id : fallbackId;
+  if (isExplorerKind(v.kind)) {
+    // What a change leaves out is taken from the same explorer already up.
+    const there = onBoard?.find((b) => b.id === id && b.kind === v.kind) as ExplorerBlock | undefined;
+    return explorerBlock(v.kind, v, id, there, why);
+  }
   switch (v.kind) {
     case 'heading':
     case 'text': {
@@ -723,6 +761,17 @@ function block(raw: unknown, fallbackId: string): BoardBlock | null {
     }
     case 'chart':
       return chart(v, id);
+    case 'sim': {
+      // Its values in their own object, or set beside the rest.
+      const given = isObj(v.values) ? v.values : v;
+      // A change is often sent without the explorer's name: it is the one
+      // already on the board under that id, or the one those controls belong to.
+      const there = onBoard?.find((b) => b.id === id);
+      const name = simName(v.sim) ?? (there?.kind === 'sim' ? there.sim : undefined) ?? simFromValues(given);
+      if (!name) return null;
+      const values = cleanSimValues(name, given);
+      return optional<BoardBlock>({ kind: 'sim', id, sim: name }, { values, caption: str(v.caption, 120) });
+    }
     case 'choice': {
       // Each answer once, and between two and four of them: one is not a choice.
       const options = [...new Set(strings(v.options, 6)?.map((o) => o.slice(0, 120)) ?? [])].slice(0, 4);
@@ -784,8 +833,10 @@ let autoId = 0;
 /**
  * Turns untrusted whiteboard tool arguments into a safe update. Anything
  * malformed is dropped and reported, so the model can correct itself.
+ * `onBoard`, the blocks already showing, lets a change to an explorer leave
+ * out which explorer it is.
  */
-export function validateBoardUpdate(args: unknown): { update: BoardUpdate; errors: string[] } {
+export function validateBoardUpdate(args: unknown, onBoard?: readonly BoardBlock[]): { update: BoardUpdate; errors: string[] } {
   const errors: string[] = [];
   const update: BoardUpdate = {};
   if (!isObj(args)) return { update, errors: ['Arguments must be an object.'] };
@@ -797,9 +848,12 @@ export function validateBoardUpdate(args: unknown): { update: BoardUpdate; error
   if (Array.isArray(args.add)) {
     const add: BoardBlock[] = [];
     args.add.slice(0, 8).forEach((raw, i) => {
-      const b = block(raw, `b${++autoId}`);
+      const why: string[] = [];
+      const b = block(raw, `b${++autoId}`, onBoard, why);
       if (b) add.push(b);
-      else errors.push(`add[${i}] was not a valid block and was skipped.`);
+      // Why, when there is a reason the tutor can act on.
+      if (!b) errors.push(`add[${i}] was not a valid block and was skipped.${why.length ? ' ' + why.join(' ') : ''}`);
+      else if (why.length) errors.push(`add[${i}]: ${why.join(' ')}`);
     });
     if (add.length) update.add = add;
   }
@@ -820,10 +874,19 @@ const pointSchema = {
 
 const colorSchema = { type: 'string', enum: [...BOARD_COLORS] };
 
+/** What each explorer shows and can be set to, as the tutor is told it. */
+const SIM_HELP = SIM_NAMES.map((name) => {
+  const { topic, vars } = SIMS[name];
+  const can = vars.map((v) => (v.options ? `${v.key} ${v.options.map((o, i) => `${i} ${o}`).join(', ')}` : `${v.key} ${v.min} to ${v.max} ${v.unit}`.trim()));
+  return `"${name}" (${topic}; values: ${can.join('; ')})`;
+}).join(', ');
+
+const SIM_KEYS = [...new Set(SIM_NAMES.flatMap((name) => SIMS[name].vars.map((v) => v.key)))];
+
 export const WHITEBOARD_TOOL = {
   name: 'whiteboard',
   description:
-    'Update the whiteboard next to you. Blocks are laid out automatically and are drawn in front of the student, one after another, as you speak. In any text, wrap the one key term of a line in ==double equals== to mark it with a highlighter, e.g. "Current is the ==flow of charge==". The board is one page read from top to bottom: blocks go down it in the order you first add them, each drawing across the full width with what explains it written under it. Every explanation needs a drawn block (flow, chart, labelled, panels, diagram, graph, number_line or table), not only text. Never use emoji anywhere: draw the thing and write its name. Keep text short. Re-using an id replaces that block, so you can build a diagram up step by step.',
+    'Update the whiteboard next to you. Blocks are laid out automatically and are drawn in front of the student, one after another, as you speak. In any text, wrap the one key term of a line in ==double equals== to mark it with a highlighter, e.g. "Current is the ==flow of charge==". The board is one page read from top to bottom: blocks go down it in the order you first add them, each drawing across the full width with what explains it written under it. Every explanation needs a drawn block (sim, flow, chart, labelled, panels, diagram, graph, number_line or table), not only text. Never use emoji anywhere: draw the thing and write its name. Keep text short. Re-using an id replaces that block, so you can build a diagram up step by step.',
   parametersJsonSchema: {
     type: 'object',
     properties: {
@@ -841,19 +904,89 @@ export const WHITEBOARD_TOOL = {
           properties: {
             kind: {
               type: 'string',
-              enum: ['heading', 'text', 'math', 'list', 'callout', 'table', 'number_line', 'graph', 'diagram', 'panels', 'flow', 'chart', 'labelled', 'notes', 'textbook', 'choice'],
+              enum: ['heading', 'text', 'math', 'list', 'callout', 'table', 'number_line', 'graph', 'diagram', 'panels', 'flow', 'chart', 'labelled', 'notes', 'textbook', 'choice', 'sim', 'formula_explorer', 'graph_explorer', 'process', 'sentence', 'sort', 'order'],
               description:
-                'panels: kinds, cases or examples side by side. flow: a process, cause and effect, or a cycle, as steps joined by arrows, one after another. chart: a flowchart that branches (a question in a diamond, with arrows for "yes" and "no"), a tree that sorts things into kinds (matter into pure substances and mixtures, and those into theirs), or a map of how ideas connect. labelled: one thing in the middle with what goes in, comes out or belongs to it on either side. notes: the lines the student should copy down for the goal you are teaching, in plain words. textbook: the words of the textbook, written under the notes, each line "Term: its definition as the textbook gives it", for exam answers. choice: a question you are asking, with 2 to 4 short answers the student can tap instead of saying one.',
+                'panels: kinds, cases or examples side by side. flow: a process, cause and effect, or a cycle, as steps joined by arrows, one after another. chart: a flowchart that branches (a question in a diamond, with arrows for "yes" and "no"), a tree that sorts things into kinds (matter into pure substances and mixtures, and those into theirs), or a map of how ideas connect. labelled: one thing in the middle with what goes in, comes out or belongs to it on either side. notes: the lines the student should copy down for the goal you are teaching, in plain words. textbook: the words of the textbook, written under the notes, each line "Term: its definition as the textbook gives it", for exam answers. choice: a question you are asking, with 2 to 4 short answers the student can tap instead of saying one. sim: an explorer, a moving scene with sliders the student plays with, which works out the answer as the values change (see sim). EXPLORERS FOR ANY SUBJECT, which you fill in yourself: formula_explorer: any formula with a slider for each quantity in it; the board works out the answer, shows the working with the numbers put in, and draws how the answer follows the slider being moved (simple interest, area of a circle, speed, density, pressure, moles, profit). graph_explorer: one to three curves y = ... whose numbers are sliders, to see how changing one changes the shape (y = m*x + c, y = a*x^2 + b*x + c, y = a*sin(x), demand and supply). process: the stages of a process or cycle shown one at a time, a dot travelling from one to the next with what happens at each (digestion, the water cycle, how a bill becomes a law, photosynthesis, extracting a metal, the steps of a method); send it again with stage set to move it on. sentence: one sentence with each word coloured by its job, in up to four forms it changes between (active and passive; present, past and future; direct and reported speech); send it again with form set to switch. FOR PRACTICE ONLY: sort: items for the student to put into 2 or 3 groups; order: steps or events for the student to put in order. The app checks what the student did and tells you how they got on.',
             },
             id: { type: 'string', description: 'Short unique id, e.g. "def1".' },
-            text: { type: 'string', description: 'heading, text, callout, and the question of a choice. Inline maths goes between $...$.' },
+            sim: {
+              type: 'string',
+              enum: [...SIM_NAMES],
+              description: `sim: which explorer. Use one in place of a drawing whenever you teach the idea it shows: ${SIM_HELP}.`,
+            },
+            values: {
+              type: 'object',
+              properties: Object.fromEntries(SIM_KEYS.map((key) => [key, { type: 'number' }])),
+              description:
+                'sim: what to set it to; an option by its number. Leave out what should stay as it is. To show what changing one thing does, send the same sim again with the same id and only that value changed: the scene moves to it in front of the student.',
+            },
+            text: { type: 'string', description: 'heading, text, callout, the question of a choice, and the instruction of a sort or order ("Sort these into living and non-living"). Inline maths goes between $...$.' },
+            formula: {
+              type: 'string',
+              description: 'formula_explorer, required: the formula with its answer named before "=", using the vars keys, * for times, / for divide, ^ for powers, sqrt(), and sin/cos/tan in degrees: "SI = P*R*T/100", "A = pi*r^2", "v = u + a*t".',
+            },
+            unit: { type: 'string', description: 'formula_explorer: the unit of the answer, e.g. "₹", "cm²", "m/s".' },
+            formulas: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'graph_explorer, required: the curves to draw, 1 to 3, each "y = ..." in x and the vars keys (every slider must appear in a curve), e.g. ["y = m*x + c"] or ["y = a*x^2"]. Set xMin, xMax, yMin, yMax so the interesting part shows.',
+            },
+            vars: {
+              type: 'array',
+              description:
+                'formula_explorer and graph_explorer: 1 to 4 sliders. Each: key (the letter in the formula), label (what it is, in words), unit, min, max, step, value (where it starts). To show what changing one does, send the same explorer again with the same id and only that slider with its new value ({key, value}): it moves there in front of the student.',
+              items: {
+                type: 'object',
+                properties: {
+                  key: { type: 'string' },
+                  label: { type: 'string' },
+                  unit: { type: 'string' },
+                  min: { type: 'number' },
+                  max: { type: 'number' },
+                  step: { type: 'number' },
+                  value: { type: 'number' },
+                },
+                required: ['key'],
+              },
+            },
+            stages: {
+              type: 'array',
+              description: 'process: 2 to 8 stages in order. Each: label (1 to 3 words) and text (what happens at this stage, in one or two short sentences).',
+              items: { type: 'object', properties: { label: { type: 'string' }, text: { type: 'string' } }, required: ['label'] },
+            },
+            stage: {
+              type: 'integer',
+              description: 'process: which stage to show, from 1. Put it up at 1, then send the same id with the next stage as you explain each one.',
+            },
+            forms: {
+              type: 'array',
+              description:
+                'sentence: 1 to 4 forms of one sentence. Each: label ("Active", "Passive", "Past tense") and words, in order, each with its role ("subject", "verb", "helping verb", "object", "adjective", "adverb", "preposition", "conjunction", "article"; in Hindi कर्ता, कर्म, क्रिया). Give a phrase that moves together as one word ("the letter").',
+              items: {
+                type: 'object',
+                properties: {
+                  label: { type: 'string' },
+                  words: {
+                    type: 'array',
+                    items: { type: 'object', properties: { text: { type: 'string' }, role: { type: 'string' } }, required: ['text'] },
+                  },
+                },
+                required: ['words'],
+              },
+            },
+            form: { type: 'integer', description: 'sentence: which form to show, from 1. Send the same id with another form to switch: the words move to their new places.' },
+            groups: {
+              type: 'array',
+              description: 'sort: 2 or 3 groups, each with its name and the items that belong in it (3 to 10 items in all; short, each in one group only). The app mixes them up for the student.',
+              items: { type: 'object', properties: { name: { type: 'string' }, items: { type: 'array', items: { type: 'string' } } }, required: ['name', 'items'] },
+            },
             options: {
               type: 'array',
               items: { type: 'string' },
               description: 'choice: 2 to 4 short possible answers, each a few words, in any order. Never say or mark which one is right.',
             },
             latex: { type: 'string', description: 'math: a LaTeX formula, e.g. "\\frac{a}{b}" or "\\ce{2H2 + O2 -> 2H2O}".' },
-            items: { type: 'array', items: { type: 'string' }, description: 'list items (inline $maths$ allowed).' },
+            items: { type: 'array', items: { type: 'string' }, description: 'list items (inline $maths$ allowed). order: 3 to 7 steps or events in the RIGHT order; the app mixes them up for the student.' },
             ordered: { type: 'boolean', description: 'list: numbered steps.' },
             tone: {
               type: 'string',
@@ -916,7 +1049,7 @@ export const WHITEBOARD_TOOL = {
                 required: ['label'],
               },
             },
-            loop: { type: 'boolean', description: 'flow: the last step leads back to the first, making a cycle.' },
+            loop: { type: 'boolean', description: 'flow or process: the last step leads back to the first, making a cycle.' },
             nodes: {
               type: 'array',
               description: 'chart: 2 to 12 boxes. The app lays them out, from the top down: give no positions.',
@@ -947,7 +1080,7 @@ export const WHITEBOARD_TOOL = {
               description:
                 'notes: the lines of the notes, each a complete statement of at most twelve words (inline $maths$ allowed). Use one notes block for a goal, with the same id every time, and send it with all its lines so far and the new one last: only the new line is written. textbook: lines "Term: the definition as the textbook words it", grown the same way under one id for the goal.',
             },
-            title: { type: 'string', description: 'labelled: the name of the thing in the middle. notes: a heading for them, if "Notes" will not do. chart: a title over it.' },
+            title: { type: 'string', description: 'labelled: the name of the thing in the middle. notes: a heading for them, if "Notes" will not do. chart: a title over it. Explorers: their title, a few words naming what it shows.' },
             labels: {
               type: 'array',
               description:
@@ -962,7 +1095,7 @@ export const WHITEBOARD_TOOL = {
                 required: ['text'],
               },
             },
-            caption: { type: 'string', description: 'diagram or flow caption.' },
+            caption: { type: 'string', description: 'diagram, flow, sim or explorer caption.' },
             shapes: {
               type: 'array',
               description: `diagram shapes on a ${DIAGRAM_WIDTH}x${DIAGRAM_HEIGHT} canvas, origin top-left, y grows downward. Draw big: use most of the canvas with a 20px margin. Draw the whole thing happening, not just the things: what goes in, what it passes through, and every part of what comes out, each named. Label things with text shapes placed just outside the figure (size 14). Recipes: triangle = polygon of 3 points + a text label at each vertex; angle or force = line with arrow; ray diagram = lines with arrow for rays, a vertical line for the mirror or lens, dashed line for the principal axis; circuit = rect/line segments with text labels; process or cycle = rects with label joined by arrow lines; dispersion of white light = a polygon triangle for the prism, a line with arrow for the white light going into its left face, then seven lines with arrows that leave its right face and go on out past the prism, spreading apart, coloured red, orange, yellow, green, blue, indigo and violet from the top down, each named with a text just past its arrow. To add to a diagram, send it again with the same id and all its shapes. pie/bar show fractions: parts equal slices, shaded of them coloured.`,

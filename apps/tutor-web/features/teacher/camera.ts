@@ -20,20 +20,45 @@ export interface Limits {
   bottom: number;
 }
 
+/** The most the board is made bigger to fill the screen, before the student's own size. */
+export const FIT_MAX = 1.25;
+
+/**
+ * The zoom for a board `boardW` units across on a screen `screenW` pixels
+ * across: as big as fills the screen (up to FIT_MAX), times the student's
+ * `size`, but never so big that the board is wider than the screen.
+ */
+export function fitZoomFor(screenW: number, boardW: number, size: number): number {
+  const fills = Math.max(MIN_ZOOM, screenW / boardW);
+  return Math.min(Math.min(FIT_MAX, fills) * size, fills);
+}
+
+/** Whether the student's `size` can be had in full with a board `boardW` units across. */
+export function sizeFits(screenW: number, boardW: number, size: number): boolean {
+  const fills = screenW / boardW;
+  return Math.min(FIT_MAX, fills) * size <= fills + 1e-6;
+}
+
+/**
+ * The board's left edge on screen, in board units, at zoom `z`: the board sits
+ * in the middle, or at the left when it is wider than the screen. The student
+ * only ever moves up and down it.
+ */
+export function centredX(screenW: number, z: number, width: number): number {
+  return Math.max(0, (screenW / z - width) / 2);
+}
+
 /**
  * The nearest view to `cam` that still shows the board: no higher than a little
- * above its top, no lower than half a screen past its writing, and never so
- * far to the side that less than a strip of it is left on screen.
+ * above its top, no lower than half a screen past its writing, and always
+ * across the middle of the screen.
  */
 export function clampCam(cam: Cam, limits: Limits): Cam {
   const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, cam.z));
-  const viewW = limits.screen.w / z;
   const viewH = limits.screen.h / z;
   const lowest = Math.max(0, limits.bottom + 120 - viewH * 0.5);
   const top = Math.min(lowest, Math.max(-40, -cam.y));
-  const strip = Math.min(160, viewW / 3, limits.width / 3);
-  const left = Math.min(limits.width - strip, Math.max(strip - viewW, -cam.x));
-  return { x: -left, y: -top, z };
+  return { x: centredX(limits.screen.w, z, limits.width), y: -top, z };
 }
 
 /** The view after zooming `cam` to `z` about the screen point (px, py), which stays where it is. */

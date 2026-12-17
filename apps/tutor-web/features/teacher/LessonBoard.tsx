@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import { Component, type ComponentProps, type ReactNode } from "react";
 import { Board } from "@/features/board/Board";
+import { SimProvider } from "@/features/sims/SimContext";
 import { useHydrated } from "@/lib/storage";
 import type { SpeechFeed } from "@/features/voice/spoken";
 
@@ -32,15 +33,30 @@ class FallBack extends Component<{ fallback: ReactNode; children: ReactNode }, {
   }
 }
 
-type Props = ComponentProps<typeof Board> & { tutor: { id: string; name: string }; classic?: boolean; speech?: SpeechFeed };
+type Props = ComponentProps<typeof Board> & {
+  tutor: { id: string; name: string };
+  classic?: boolean;
+  speech?: SpeechFeed;
+  /** Tells the tutor what the student did with an explorer on the board; `answer` when it answers a question. */
+  onExplore?: (note: string, answer?: boolean) => void;
+  /** Whether the student may use the explorers and activities: not while the tutor explains, but in practice. */
+  canTry?: boolean;
+  /** How fast the tutor's voice plays: the pen keeps pace with it. */
+  speed?: number;
+};
 
-export function LessonBoard({ tutor, classic = false, speech, ...props }: Props) {
+export function LessonBoard({ tutor, classic = false, speech, onExplore, canTry = true, speed = 1, ...props }: Props) {
   const hydrated = useHydrated();
   const plain = <Board {...props} />;
-  if (!hydrated || classic) return plain;
   return (
-    <FallBack fallback={plain}>
-      <TeacherBoard {...props} tutor={tutor} speech={speech} />
-    </FallBack>
+    <SimProvider blocks={props.board.blocks} onReport={onExplore} canTry={canTry} tutorName={tutor.name}>
+      {!hydrated || classic ? (
+        plain
+      ) : (
+        <FallBack fallback={plain}>
+          <TeacherBoard {...props} tutor={tutor} speech={speech} speed={speed} />
+        </FallBack>
+      )}
+    </SimProvider>
   );
 }

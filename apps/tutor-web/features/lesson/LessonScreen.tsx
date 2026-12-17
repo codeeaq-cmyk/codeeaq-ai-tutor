@@ -41,13 +41,14 @@ import { readChapterProgress, savePlan, updateModule, useChapterProgress } from 
 import { dayLabel, reasonFor } from "@/lib/revise";
 import { useChapterTarget, type ChapterRouteProps, type ChapterTarget } from "@/lib/target";
 import { useBoardPrefs } from "@/lib/boardPrefs";
+import { SPEEDS, speedLabel, useVoiceSpeed, type Speed } from "@/lib/voiceSpeed";
+import { SpeedControl } from "./SpeedControl";
 import { useTutor } from "@/lib/tutor";
 import { TutorFace } from "@/features/tutors/TutorFace";
 import { TutorPicker } from "@/features/tutors/TutorPicker";
 import type { Tutor } from "@codeeaq/shared-types";
 import { useTranscript } from "@/lib/transcript";
 import {
-  askedOnBoard,
   type Asking,
   BOARD_BEHIND,
   CARRY_ON,
@@ -57,7 +58,6 @@ import {
   CHECK_GIVE,
   CHECK_HINT,
   CHECK_WAIT_MS,
-  endsOnQuestion,
   GUESS_WAIT_MS,
   NO_ANSWER_GO_ON,
   carryOverNote,
@@ -81,6 +81,11 @@ import {
   quizResultPrompt,
   REVISION_OVER,
   revisionOpening,
+  SAY_THIS_STEP,
+  untaughtGoals,
+  fittingSims,
+  withoutStraySims,
+  withoutEarlyActivities,
   SILENCE_MS,
   SPEAK_UP,
   type Stage,
@@ -222,6 +227,8 @@ function ModuleLesson({ target, plan, index, provisional, startWithQuiz, topics 
     boardMark: 0,
     /** She has already moved on to another goal in this turn. */
     movedThisTurn: false,
+    /** She tried to start practice with goals she had not begun to teach, and was sent back to them once. */
+    sentBack: false,
     /** Why the lesson is paused, while it is. */
     pausedFor: null as PauseReason | null,
     /** The student has been out of view for a while: Ceeq is to check in with them at the next moment that suits. */
@@ -298,9 +305,12 @@ function ModuleLesson({ target, plan, index, provisional, startWithQuiz, topics 
     (name, args, { heard }) => {
       switch (name) {
         case "whiteboard": {
-          const { update, errors } = validateBoardUpdate(args);
-          // A question put to the student while she explains: the lesson will wait for their answer.
-          if (flow.current.mode === "explain") flow.current.askedNow = askedOnBoard(boardRef.current, update) ?? flow.current.askedNow;
+          const checked = validateBoardUpdate(args, boardRef.current.blocks);
+          // A ready-made explorer is shown only in the lesson it belongs to.
+          const fitting = withoutStraySims(checked.update, fittingSims(mod));
+          // While she explains the student watches: what they do on the board waits for practice.
+          const { update, refused } = flow.current.mode === "explain" ? withoutEarlyActivities(fitting.update) : { update: fitting.update, refused: [] };
+          const errors = [...checked.errors, ...fitting.refused, ...refused];
           flow.current.drewNow = true;
           flow.current.quietTurns = 0;
           setBoard((b) => applyBoardUpdate(b, update));
@@ -386,7 +396,17 @@ function ModuleLesson({ target, plan, index, provisional, startWithQuiz, topics 
           });
           return { ok: true };
         }
-        case "start_practice":
+        case "start_practice": {
+          // Without questions to slow her down she sometimes skips a goal and starts practice early. The first
+          // time, she is sent back to teach what she has not begun; if she asks again, practice starts.
+          if (flow.current.mode === "explain" && !flow.current.sentBack && flow.current.prompts <= carryOnLimit(mod.goals.length)) {
+            const goals = readChapterProgress(target.key)?.modules[mod.id]?.goals ?? [];
+            const untaught = untaughtGoals(mod.goals, goals);
+            if (untaught) {
+              flow.current.sentBack = true;
+              return { ok: false, error: untaught };
+            }
+          }
           // The explanation is over: from here the app waits for the student.
           setMode("practice");
           evidence.current.practiceBegan();
@@ -397,6 +417,7 @@ function ModuleLesson({ target, plan, index, provisional, startWithQuiz, topics 
             goals: m.goals.map((g) => (g === "todo" ? "learning" : g)),
           }));
           return { ok: true, note: "The app now waits for the student after each of your turns." };
+        }
         case "finish_module":
           // The quiz comes after practice, and practice needs the student to have answered something.
           if (flow.current.mode !== "practice" || !evidence.current.practised) {
@@ -436,6 +457,7 @@ function ModuleLesson({ target, plan, index, provisional, startWithQuiz, topics 
 
   const { transcript, toggleTranscript } = useTranscript();
   const boardPrefs = useBoardPrefs();
+  const voiceSpeed = useVoiceSpeed();
   const tutor = useTutor();
   const [choosingTutor, setChoosingTutor] = useState(false);
   /** The lesson was paused for the choice of tutor, and carries on when it is made. */
@@ -451,6 +473,19 @@ function ModuleLesson({ target, plan, index, provisional, startWithQuiz, topics 
   const cancelCarryOn = useCallback(() => {
     if (carryOnTimer.current) clearTimeout(carryOnTimer.current);
     carryOnTimer.current = null;
+  }, []);
+  /**
+   * How long after the end of what she is saying now the carry-on is due
+   * (before it, if negative), so that it can be timed again when the student
+   * changes the voice speed. Null for a carry-on not timed by her speech.
+   */
+  const carryOnAfter = useRef<number | null>(null);
+  // It is timed before carryOn is made, so it reaches it through a ref.
+  const carryOnRef = useRef<() => void>(() => {});
+  const timeCarryOn = useCallback((after: number, remainingMs = voiceRef.current?.remainingMs() ?? 0) => {
+    if (carryOnTimer.current) clearTimeout(carryOnTimer.current);
+    carryOnAfter.current = after;
+    carryOnTimer.current = setTimeout(() => carryOnRef.current(), Math.max(0, remainingMs + after));
   }, []);
 
   // ---------- Waiting for the student's answer, while explaining ----------
@@ -502,8 +537,7 @@ function ModuleLesson({ target, plan, index, provisional, startWithQuiz, topics 
     nudgeRef.current = nudge;
   }, [nudge]);
 
-  // It puts itself off for a moment while the student is talking, so it is also kept in a ref.
-  const carryOnRef = useRef<() => void>(() => {});
+  // It puts itself off for a moment while the student is talking, so it is also kept in a ref (see timeCarryOn).
   const carryOn = useCallback(() => {
     carryOnTimer.current = null;
     const voiceNow = voiceRef.current;
@@ -516,6 +550,7 @@ function ModuleLesson({ target, plan, index, provisional, startWithQuiz, topics 
     // Ceeq answers it, and the end of her answer brings us back here.
     if (voiceNow.isHearingVoice() && !flow.current.noisy && flow.current.held < MAX_HOLD_MS) {
       flow.current.held += HOLD_STEP_MS;
+      carryOnAfter.current = null;
       carryOnTimer.current = setTimeout(() => carryOnRef.current(), HOLD_STEP_MS);
       return;
     }
@@ -532,13 +567,8 @@ function ModuleLesson({ target, plan, index, provisional, startWithQuiz, topics 
       voiceNow.notify(checkIn(lapse, "explain"));
       return;
     }
-    // Her turn ended on a question to the student: they have a moment to answer it before she goes on.
-    const said = voiceNow.lastWords();
-    if (said && said !== flow.current.waitedOn && endsOnQuestion(said)) {
-      flow.current.waitedOn = said;
-      startAsking("guess", voiceNow.remainingMs());
-      return;
-    }
+    // While she explains, the student listens: she goes straight on, and a question of hers is one she answers herself.
+    // Their turn to answer and to use the board comes in practice.
     // Her next turn starts here: what she puts on the board from now on belongs to it.
     flow.current.boardMark = boardRef.current.updates ?? 0;
     flow.current.movedThisTurn = false;
@@ -550,7 +580,7 @@ function ModuleLesson({ target, plan, index, provisional, startWithQuiz, topics 
       return;
     }
     voiceNow.notify(prompts > limit ? WRAP_UP : carryOnPrompt(flow.current.quietTurns));
-  }, [mod.goals.length, setMode, startAsking]);
+  }, [mod.goals.length, setMode]);
   useEffect(() => {
     carryOnRef.current = carryOn;
   }, [carryOn]);
@@ -631,6 +661,11 @@ function ModuleLesson({ target, plan, index, provisional, startWithQuiz, topics 
       }
       // She has asked whether the student is with her: the lesson waits for them.
       if (flow.current.checking) return;
+      // An empty turn is no step taken: she is asked for the same step again, not the next one.
+      if (silent && !afterStudent && flow.current.silences <= MAX_SILENT_TURNS) {
+        voiceRef.current?.notify(SAY_THIS_STEP);
+        return;
+      }
       // She has put a question to the student on the board: the lesson waits for their answer.
       if (asked) return startAsking(asked, remainingMs, !afterStudent);
       const waiting = flow.current.asking;
@@ -647,10 +682,9 @@ function ModuleLesson({ target, plan, index, provisional, startWithQuiz, topics 
       }
       // After she has answered the student, let it all play out and leave room
       // for a follow-up. Otherwise prompt just before the paragraph ends.
-      const wait = afterStudent ? remainingMs + GAP_AFTER_STUDENT_MS : Math.max(0, remainingMs - LEAD_MS);
-      carryOnTimer.current = setTimeout(carryOn, wait);
+      timeCarryOn(afterStudent ? GAP_AFTER_STUDENT_MS : -LEAD_MS, remainingMs);
     },
-    [cancelCarryOn, carryOn, sendCheckIn, startAsking, stopAsking, waitFor],
+    [cancelCarryOn, sendCheckIn, startAsking, stopAsking, timeCarryOn, waitFor],
   );
 
   // When the student speaks or types, hold the prompt back (Ceeq will answer
@@ -767,7 +801,7 @@ function ModuleLesson({ target, plan, index, provisional, startWithQuiz, topics 
     [carryOn, carryOver],
   );
 
-  const voice = useCeeqVoice({ getToken, onToolCall, onTurnEnd, onStudentInput, onSilence, name: tutor.name });
+  const voice = useCeeqVoice({ getToken, onToolCall, onTurnEnd, onStudentInput, onSilence, name: tutor.name, speed: voiceSpeed.speed });
   useEffect(() => {
     voiceRef.current = voice;
   });
@@ -794,6 +828,14 @@ function ModuleLesson({ target, plan, index, provisional, startWithQuiz, topics 
   }, [live, mode, paused, view, quiet, carryOn]);
 
   useEffect(() => cancelCarryOn, [cancelCarryOn]);
+
+  // A new voice speed moves the end of what she is saying (the hook above has queued it again
+  // at the new speed by now), so a carry-on timed from that end is timed again from the new one.
+  const speedNow = voiceSpeed.speed;
+  useEffect(() => {
+    const after = carryOnAfter.current;
+    if (carryOnTimer.current && after !== null) timeCarryOn(after);
+  }, [speedNow, timeCarryOn]);
   useEffect(() => stopAsking, [stopAsking]);
 
   // ---------- The student's camera ----------
@@ -852,8 +894,8 @@ function ModuleLesson({ target, plan, index, provisional, startWithQuiz, topics 
     const coming = voice.isMidTurn() || voice.isOwed();
     // After a long pause the connection is gone: the lesson carries on over a new one.
     if (voice.release()) carryOver(voice);
-    if (!coming) carryOnTimer.current = setTimeout(carryOn, Math.max(0, voice.remainingMs() - LEAD_MS));
-  }, [carryOn, carryOver, forgetLapse, setPaused, voice]);
+    if (!coming) timeCarryOn(-LEAD_MS);
+  }, [carryOver, forgetLapse, setPaused, timeCarryOn, voice]);
 
   const togglePause = useCallback(() => (flow.current.paused ? resumeLesson() : pauseLesson()), [pauseLesson, resumeLesson]);
 
@@ -902,11 +944,11 @@ function ModuleLesson({ target, plan, index, provisional, startWithQuiz, topics 
         flow.current.checkInDue = null;
         flow.current.checking = false;
         if (waited && flow.current.mode === "explain" && !carryOnTimer.current && !voice.isMidTurn() && !voice.isOwed()) {
-          carryOnTimer.current = setTimeout(carryOn, voice.remainingMs() + GAP_AFTER_STUDENT_MS);
+          timeCarryOn(GAP_AFTER_STUDENT_MS);
         }
       }
     },
-    [carryOn, comeBack, pauseLesson, sendCheckIn, voice],
+    [comeBack, pauseLesson, sendCheckIn, timeCarryOn, voice],
   );
   useEffect(() => {
     attendRef.current = attend;
@@ -970,9 +1012,9 @@ function ModuleLesson({ target, plan, index, provisional, startWithQuiz, topics 
     if (flow.current.paused) return resumeLesson();
     // It was not paused (they typed to her from the quiz, say), so nothing else will ask her to carry on.
     if (voice.status === "live" && !carryOnTimer.current && !voice.isMidTurn() && !voice.isOwed()) {
-      carryOnTimer.current = setTimeout(carryOn, Math.max(0, voice.remainingMs() - LEAD_MS));
+      timeCarryOn(-LEAD_MS);
     }
-  }, [carryOn, resumeLesson, setView, voice]);
+  }, [resumeLesson, setView, timeCarryOn, voice]);
 
   /** The student presses one of the three parts: the lesson goes there. */
   const goToPart = useCallback(
@@ -986,6 +1028,7 @@ function ModuleLesson({ target, plan, index, provisional, startWithQuiz, topics 
       cancelCarryOn();
       flow.current.finished = false;
       flow.current.prompts = 0;
+      flow.current.sentBack = false;
       setMode(part);
       if (part === "practice") evidence.current.practiceBegan();
       setView("lesson");
@@ -1170,6 +1213,19 @@ function ModuleLesson({ target, plan, index, provisional, startWithQuiz, topics 
   const parts = !revising && <Parts current={part} onSelect={goToPart} disabled={busy} />;
   // A question on the board can be answered with a tap while the student could answer it out loud.
   const onAnswer = live && !paused && view === "lesson" ? (answer: string) => void voice.sendText(answer) : undefined;
+  // What the student does with an explorer on the board is told to the tutor, who can talk about it.
+  const onExplore =
+    live && !paused && view === "lesson"
+      ? (note: string, answer?: boolean) => {
+          // In practice, what the student does on the board is their answer, as much as anything they say.
+          if (answer || flow.current.mode === "practice") evidence.current.studentSpoke();
+          // Someone working the board is with the lesson, whatever the camera shows.
+          watch.current.heard(Date.now());
+          void voice.notify(note);
+        }
+      : undefined;
+  // While the tutor explains, the student watches the explorers move; their turn with them is in practice.
+  const canTry = !live || mode !== "explain";
   // Before the lesson starts, the board is a card to start it from.
   const showStart = !live && view === "lesson" && board.blocks.length === 0;
 
@@ -1200,7 +1256,7 @@ function ModuleLesson({ target, plan, index, provisional, startWithQuiz, topics 
           )}
           {!showStart && <div className="hidden lg:block">{quizButton}</div>}
           {selfView(true)}
-          <LessonSettings captions={transcript} onCaptions={toggleTranscript} board={boardPrefs} tutor={tutor} onTutor={openTutors} />
+          <LessonSettings captions={transcript} onCaptions={toggleTranscript} board={boardPrefs} speed={voiceSpeed} tutor={tutor} onTutor={openTutors} />
         </div>
       </header>
 
@@ -1267,7 +1323,7 @@ function ModuleLesson({ target, plan, index, provisional, startWithQuiz, topics 
             </div>
           </div>
         ) : (
-          <LessonBoard board={board} empty={emptyBoard} paused={paused} hand={boardPrefs.hand} zoom={boardPrefs.zoom} agenda={path} onAnswer={onAnswer} tutor={{ id: tutor.id, name: tutor.name }} speech={voice.spoken} />
+          <LessonBoard board={board} empty={emptyBoard} paused={paused} hand={boardPrefs.hand} zoom={boardPrefs.zoom} agenda={path} onAnswer={onAnswer} onExplore={onExplore} canTry={canTry} tutor={{ id: tutor.id, name: tutor.name }} speech={voice.spoken} speed={voiceSpeed.speed} />
         )}
       </section>
 
@@ -1312,6 +1368,9 @@ function ModuleLesson({ target, plan, index, provisional, startWithQuiz, topics 
                   <Icon name="send" className="h-4 w-4" />
                 </button>
               </form>
+              <div className="hidden sm:block">
+                <SpeedControl speed={voiceSpeed.speed} onChange={voiceSpeed.setSpeed} />
+              </div>
               {view === "lesson" && (
                 <button
                   onClick={togglePause}
@@ -1399,8 +1458,8 @@ function Parts({ current, onSelect, disabled }: { current: Part; onSelect: (part
   );
 }
 
-/** Two ways a setting can be, side by side. */
-function Segmented<T extends string | boolean>({ value, options, onChange, label }: { value: T; options: { value: T; label: React.ReactNode }[]; onChange: (value: T) => void; label: string }) {
+/** The ways a setting can be, side by side. */
+function Segmented<T extends string | boolean | number>({ value, options, onChange, label }: { value: T; options: { value: T; label: React.ReactNode }[]; onChange: (value: T) => void; label: string }) {
   return (
     <div role="radiogroup" aria-label={label} className="flex rounded-full bg-surface-2 p-1">
       {options.map((o) => (
@@ -1424,12 +1483,14 @@ function LessonSettings({
   captions,
   onCaptions,
   board,
+  speed,
   tutor,
   onTutor,
 }: {
   captions: boolean;
   onCaptions: () => void;
   board: ReturnType<typeof useBoardPrefs>;
+  speed: ReturnType<typeof useVoiceSpeed>;
   tutor: Tutor;
   /** Opens the choice of tutor. */
   onTutor: () => void;
@@ -1486,6 +1547,10 @@ function LessonSettings({
               Change
             </button>
           </div>
+          <div>
+            <span className="mb-2 block text-sm font-semibold">Voice speed</span>
+            <Segmented<Speed> label="Voice speed" value={speed.speed} onChange={speed.setSpeed} options={SPEEDS.map((s) => ({ value: s, label: speedLabel(s) }))} />
+          </div>
           <div className={row}>
             <span className="text-sm font-semibold">Captions</span>
             <div className="w-44">
@@ -1518,7 +1583,7 @@ function LessonSettings({
               </button>
             </div>
           </div>
-          <p className="border-t border-line pt-3 text-xs text-muted">Captions write out what your tutor says. Your tutor goes with you to any device; the rest is kept on this one.</p>
+          <p className="border-t border-line pt-3 text-xs text-muted">Voice speed changes how fast your tutor talks, at the same voice. Captions write out what your tutor says. Your tutor goes with you to any device; the rest is kept on this one.</p>
         </div>
       )}
     </div>

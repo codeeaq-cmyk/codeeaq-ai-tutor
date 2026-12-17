@@ -1,4 +1,4 @@
-import { bestAttempt, moduleState, weakGoals, type BoardState, type BoardUpdate, type LessonMode, type ModulePlan, type ModuleProgress } from "@codeeaq/shared-types";
+import { ACTIVITY_KINDS, bestAttempt, moduleState, SIMS, simsForGoals, weakGoals, type BoardState, type BoardUpdate, type LessonMode, type ModulePlan, type ModuleProgress } from "@codeeaq/shared-types";
 import { CHECK_IN_MS, type Lapse } from "../attention/attention";
 
 // The app's side of a lesson. A module runs in three parts: Ceeq explains it,
@@ -65,19 +65,19 @@ export function openingFor(module: ModulePlan, progress: ModuleProgress | undefi
   }
   if (state === "learning" && reached === "practice") {
     // They had heard the whole explanation, and have asked for it again.
-    return `(The student is back to continue this module and has asked to hear the explanation again before practising. Goal status: ${goals}.${weak} Start with part 1, explaining: tools first, then welcome them back in one short sentence ${ONE_WELCOME} and say you will go over it again. Explain the module once more, a little more briefly, still checking each goal with one question. ${PACE_REMINDER})`;
+    return `(The student is back to continue this module and has asked to hear the explanation again before practising. Goal status: ${goals}.${weak} Start with part 1, explaining: tools first, then welcome them back in one short sentence ${ONE_WELCOME} and say you will go over it again. Explain the module once more, a little more briefly, without asking them anything until practice. ${PACE_REMINDER})`;
   }
   if (state === "learning") {
     return `(The student is back to continue this module. You had not finished explaining it. Goal status: ${goals}.${weak} Start with part 1, explaining: tools first, then welcome them back in one short sentence ${ONE_WELCOME} and remind them what this lesson is about and why it matters. Do not ask them anything in this turn. Then carry on explaining from the first goal you had not finished. ${PACE_REMINDER})`;
   }
   const best = bestAttempt(progress);
-  return `(The student is revisiting this module, which they have completed before.${best ? ` Their best quiz score so far is ${best.score} of ${best.total}.` : ""}${weak} Start with part 1, explaining: tools first, then welcome them back in one short sentence ${ONE_WELCOME} and say you will go over it again. Explain the module once more, briefly, still checking each goal with one question. ${PACE_REMINDER})`;
+  return `(The student is revisiting this module, which they have completed before.${best ? ` Their best quiz score so far is ${best.score} of ${best.total}.` : ""}${weak} Start with part 1, explaining: tools first, then welcome them back in one short sentence ${ONE_WELCOME} and say you will go over it again. Explain the module once more, briefly, without asking them anything until practice. ${PACE_REMINDER})`;
 }
 
 // What Ceeq is told when the student moves a running lesson to another part with its button.
 
 /** Back to the explanation, from practice or from the quiz. */
-export const EXPLAIN_AGAIN = `(The student has pressed the button to go back to the explanation. You are in part 1 again. Explain this module once more from its first goal, in short turns as before: tools first, then one short paragraph, after which the app asks you to carry on, with one question for each goal to check they follow. When every goal has been explained again, give your last explaining turn as usual, starting with start_practice. ${PACE_REMINDER})`;
+export const EXPLAIN_AGAIN = `(The student has pressed the button to go back to the explanation. You are in part 1 again. Explain this module once more from its first goal, in short turns as before: tools first, then one short paragraph, after which the app asks you to carry on. Do not ask them anything until practice. When every goal has been explained again, give your last explaining turn as usual, starting with start_practice. ${PACE_REMINDER})`;
 
 /** On to practice, from the explanation or from the quiz. */
 export const PRACTISE_NOW = `(The student has pressed the button to go to practice. You are in part 2 now. Begin this turn by calling start_practice. Then say in one short sentence that you will practise together, ask one practice question on the first goal they have not yet shown they understand, and wait for their answer. ${PACE_REMINDER})`;
@@ -381,7 +381,7 @@ function checksNote(checks: Check[]): string {
 }
 
 /** Sent each time Ceeq finishes an explaining turn. */
-export const CARRY_ON = "(Carry on: the next step only, tools first, then one short paragraph. If every goal is now explained, give your last explaining turn instead.)";
+export const CARRY_ON = "(Carry on: the next step only, tools first, then one short paragraph that explains and asks the student nothing. If every goal is now explained, give your last explaining turn instead.)";
 
 /**
  * How many explaining turns in a row may pass without the board changing. Asking and answering
@@ -406,6 +406,48 @@ export const WRAP_UP = "(You have explained enough. Give your last explaining tu
  * step at a time, a check, the textbook words, using it), plus the opening
  * and recap.
  */
+/**
+ * What she is told if she starts practice while some goals have not been begun
+ * (never marked "learning"), or null if every goal has been. `progress` is the
+ * saved status of each goal.
+ */
+export function untaughtGoals(goals: readonly string[], progress: readonly string[]): string | null {
+  const left = goals.map((g, i) => ({ g, i })).filter(({ i }) => (progress[i] ?? "todo") === "todo");
+  if (!left.length) return null;
+  const named = left.map(({ g, i }) => `goal ${i + 1} ("${g}")`).join(" and ");
+  return `Not yet: the explanation has not reached ${named}. Practice has not started. Do not say anything about practice: carry on explaining, and teach ${left.length > 1 ? "them" : "it"} next, beginning with update_progress for goal ${left[0].i + 1}, in the same steps as before. Call start_practice once every goal has been explained.`;
+}
+
+/** The ready-made explorers that belong to this module, by its goals and its title: the only ones it may show. */
+export function fittingSims(mod: Pick<ModulePlan, "title" | "goals">): Set<string> {
+  return new Set([...simsForGoals(mod.goals), ...simsForGoals([mod.title])].map((f) => f.sim));
+}
+
+/**
+ * The update without any ready-made explorer that does not belong to the
+ * lesson, and what she is told about each one left out. Offered nothing else
+ * that moves, she once put up the trolley as a chest breathing in.
+ */
+export function withoutStraySims(update: BoardUpdate, fits: ReadonlySet<string>): { update: BoardUpdate; refused: string[] } {
+  const refused: string[] = [];
+  const add = update.add?.filter((b) => {
+    if (b.kind !== "sim" || fits.has(b.sim)) return true;
+    refused.push(`The "${b.sim}" explorer (${SIMS[b.sim].title}) shows only its own idea, which this lesson is not about, so it was not shown. Never use it as a picture of something else. Draw the idea instead, or use a process, formula_explorer or graph_explorer if one fits.`);
+    return false;
+  });
+  return { update: refused.length ? { ...update, add } : update, refused };
+}
+
+/** The update without the sorts and orderings meant for practice, while she explains, and what she is told about them. */
+export function withoutEarlyActivities(update: BoardUpdate): { update: BoardUpdate; refused: string[] } {
+  const add = update.add?.filter((b) => !ACTIVITY_KINDS.has(b.kind));
+  if (!add || add.length === update.add?.length) return { update, refused: [] };
+  return {
+    update: { ...update, add },
+    refused: ["Sort and order activities are for practice, so this one was not shown. Keep it for practice, and carry on explaining."],
+  };
+}
+
 export function carryOnLimit(goalCount: number): number {
   return 4 + goalCount * 8;
 }
@@ -416,16 +458,24 @@ export function carryOnLimit(goalCount: number): number {
  */
 export const SPEAK_UP = "(Nothing was heard from you. Say your reply to the student now: tools first, then speak.)";
 
+/**
+ * Sent while she explains when a turn of hers came back empty. It asks for the
+ * same step again: answered with "carry on", she took each empty turn for a step
+ * she had taken, and crammed the ones she thought she owed into her next turn.
+ */
+export const SAY_THIS_STEP = "(Nothing was heard from you. Give the step you were asked for now, the same step and not a new one: tools first, then one short paragraph.)";
+
 /** How many empty turns in a row are answered with SPEAK_UP before the app stops asking. */
 export const MAX_SILENT_TURNS = 3;
 
 /**
- * Once prompted, Ceeq takes a second or two to start speaking. So she is
+ * Once prompted, Ceeq takes a few seconds to start speaking. So she is
  * prompted this long before the paragraph she is on finishes playing, and the
- * next one follows after a breath instead of a silence. Her speech arrives
+ * next one follows after a breath instead of a silence (what she says next is
+ * queued behind what is still playing, never over it). Her speech arrives
  * several times faster than it is spoken, so there is always time to do this.
  */
-export const LEAD_MS = 1500;
+export const LEAD_MS = 3000;
 /**
  * A prompt to carry on is held back while the mic hears a voice, so that a
  * question asked between two paragraphs is heard out and answered instead of
@@ -458,7 +508,7 @@ export function checkIn(why: Lapse, mode: LessonMode): string {
   const what = `For about ${CHECK_IN_MS / 1000} seconds the student ${LAPSE_SAID[why]}.`;
   const after = "Then stop and wait for them. Do not scold them, and do not mention it again afterwards.";
   return mode === "explain"
-    ? `(${what} Do not go on explaining in this turn. Check in with them instead, kindly and in one short sentence: ask whether they are still with you, or ask a light question about what you have just explained. ${after})`
+    ? `(${what} Do not go on explaining in this turn. Check in with them instead, kindly and in one short sentence: ask whether they are still with you. ${after})`
     : `(${what} They may have missed what you said. Check in with them, kindly and in one short sentence, and if a question of yours is waiting for an answer, put it to them again briefly. ${after})`;
 }
 

@@ -9,9 +9,11 @@
 // again (notes with a line added, a diagram built up a step at a time), marks
 // that are just as they were stay on the board, and only new ones are drawn.
 
-import type { BoardBlock, BoardColor, CalloutTone, DiagramShape, FlowStep, Panel, PictureLabel } from "@codeeaq/shared-types";
+import type { BoardBlock, BoardColor, CalloutTone, DiagramShape, FlowStep, Panel, PictureLabel, SimName } from "@codeeaq/shared-types";
 import { DIAGRAM_HEIGHT, DIAGRAM_WIDTH } from "@codeeaq/shared-types";
 import { band, span } from "../board/band";
+import { simLayout } from "../sims/layout";
+import { explorerLayout } from "../sims/explorers/layout";
 import { box, diamond, dot, line, outline, oval, underline, type Vec } from "./sketch";
 
 /** The pen colours of the board (see ink.ts). */
@@ -27,7 +29,11 @@ export type Widget =
   | { kind: "number_line"; block: Extract<BoardBlock, { kind: "number_line" }> }
   | { kind: "picture"; picture: string }
   | { kind: "pie"; parts: number; shaded: number; color?: BoardColor }
-  | { kind: "bar"; parts: number; shaded: number; color?: BoardColor };
+  | { kind: "bar"; parts: number; shaded: number; color?: BoardColor }
+  /** An explorer the student plays with. It finds its block, with the values the tutor last set, by its id. */
+  | { kind: "sim"; id: string; sim: SimName }
+  /** An explorer the tutor filled in, or an activity: found by its id, like an explorer. */
+  | { kind: "explorer"; id: string };
 
 export type Mark =
   /** Writing, word by word. `w` is the width it wraps at; with `align` "middle" its lines are centred in it. */
@@ -109,7 +115,7 @@ const PANEL_INKS: Ink[] = ["blue", "green", "orange", "red"];
 export const LETTERS = ["A", "B", "C", "D"];
 
 /** What is drawn stands in the middle of the page; what is written starts at its left edge. */
-export const CENTRED_KINDS: ReadonlySet<BoardBlock["kind"]> = new Set(["table", "number_line", "graph", "diagram", "panels", "flow", "labelled", "chart"]);
+export const CENTRED_KINDS: ReadonlySet<BoardBlock["kind"]> = new Set(["table", "number_line", "graph", "diagram", "panels", "flow", "labelled", "chart", "sim", "formula_explorer", "graph_explorer", "process", "sentence", "sort", "order"]);
 
 const LINE_GAP = 8;
 
@@ -173,6 +179,21 @@ export function sketchBlock(block: BoardBlock, width: number, measure: Measure):
       return panels(block.panels, width, measure, seed);
     case "chart":
       return chart(block, width, measure, seed);
+    case "sim": {
+      // Its marks never change when the tutor sets new values: the explorer moves to them itself.
+      const { w, h } = simLayout(block.sim, width, Boolean(block.caption));
+      return { w, h, marks: [{ type: "widget", key: "sim", x: 0, y: 0, w, h, widget: { kind: "sim", id: block.id, sim: block.sim } }] };
+    }
+    case "formula_explorer":
+    case "graph_explorer":
+    case "process":
+    case "sentence":
+    case "sort":
+    case "order": {
+      // Like an explorer, its marks never change when the tutor moves it on: it moves itself.
+      const { w, h } = explorerLayout(block, width);
+      return { w, h, marks: [{ type: "widget", key: "explorer", x: 0, y: 0, w, h, widget: { kind: "explorer", id: block.id } }] };
+    }
   }
 }
 

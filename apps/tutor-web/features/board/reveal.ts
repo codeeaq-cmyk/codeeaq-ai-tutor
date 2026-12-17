@@ -62,6 +62,14 @@ export function drawMs(block: BoardBlock, kept = 0): number {
       return (block.nodes.length * 3 + block.links.length * 2) * 140 + 400;
     case "choice":
       return (block.text ? writeMs(block.text) : 0) + block.options.length * CHOICE_MS + 300;
+    case "sim":
+    case "formula_explorer":
+    case "graph_explorer":
+    case "process":
+    case "sentence":
+    case "sort":
+    case "order":
+      return 900;
   }
 }
 

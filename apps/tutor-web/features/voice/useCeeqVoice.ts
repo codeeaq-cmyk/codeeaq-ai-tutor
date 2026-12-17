@@ -19,6 +19,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GoogleGenAI, type LiveServerMessage, type Session } from "@google/genai";
 import type { StartVoiceResponse } from "@codeeaq/shared-types";
 import { HeardFeed, SpeechClock } from "./spoken";
+import { Stretcher } from "./stretch";
 import { endsSentence, pauseNear, TurnSpeech, type Cut } from "./turnSpeech";
 
 export type VoiceStatus = "idle" | "connecting" | "live" | "paused" | "error";
@@ -58,6 +59,11 @@ interface Options {
   onSilence?: (why: "no-reply" | "stuck" | "closing" | "closed", attempt: number) => boolean;
   /** The tutor's name, for the messages the student sees. It may change during a lesson. */
   name?: string;
+  /**
+   * How fast her voice plays: 1 as she speaks, 0.5 at half speed, 2 twice as fast, at the same pitch. A change
+   * takes effect at once, on what is already waiting to be heard too.
+   */
+  speed?: number;
 }
 
 /** What a new connection is told so that the lesson can carry on over it. Ceeq remembers nothing of the old one. */
@@ -140,7 +146,7 @@ interface Piece {
   toSeconds: number;
 }
 
-export function useCeeqVoice({ getToken, onToolCall, onTurnEnd, onStudentInput, onSilence, name = "Ceeq" }: Options) {
+export function useCeeqVoice({ getToken, onToolCall, onTurnEnd, onStudentInput, onSilence, name = "Ceeq", speed = 1 }: Options) {
   const nameRef = useRef(name);
   useEffect(() => {
     nameRef.current = name;
@@ -265,6 +271,18 @@ export function useCeeqVoice({ getToken, onToolCall, onTurnEnd, onStudentInput, 
   /** The next audio to be queued is the start of a new turn. */
   const breathRef = useRef(false);
 
+  // Her voice at the speed the student chose. The current turn's speech is kept as it came, so that a new speed
+  // can be given to what is still to be heard; from `stretchFromRef` seconds into the turn it goes through
+  // `stretchRef`, which makes it slower or faster (none at normal speed).
+  const speedRef = useRef(speed);
+  const turnInputRef = useRef<Float32Array[]>([]);
+  const stretchRef = useRef<Stretcher | null>(speed === 1 ? null : new Stretcher(speed));
+  const stretchFromRef = useRef(0);
+  /** All of the current turn's speech has come in, and what the stretcher held back has been queued. */
+  const turnInDoneRef = useRef(false);
+  /** Nothing of the current turn from this many seconds in is to be heard (see `cutSpeech`). */
+  const turnCutAtRef = useRef(Infinity);
+
   // The current turn's speech: what has been queued, and how loud it was moment
   // by moment, so that a repeated paragraph can be cut out between sentences.
   const speechRef = useRef<TurnSpeech<Float32Array> | null>(null);
@@ -336,6 +354,8 @@ export function useCeeqVoice({ getToken, onToolCall, onTurnEnd, onStudentInput, 
     piecesRef.current = [];
     midTurnRef.current = false;
     nextStartRef.current = playCtxRef.current?.currentTime ?? 0;
+    turnInDoneRef.current = true;
+    stretchRef.current = null;
     setSpeaking(false);
   }, [clock, setSpeaking]);
 
@@ -379,6 +399,15 @@ export function useCeeqVoice({ getToken, onToolCall, onTurnEnd, onStudentInput, 
     return ctx ? Math.max(0, nextStartRef.current - ctx.currentTime) * 1000 : 0;
   }, []);
 
+  /** Queues speech the stretcher has made slower or faster, noting which of the turn's speech it carries. */
+  const queueStretched = useCallback(
+    (piece: { samples: Float32Array; from: number; to: number }) => {
+      const base = stretchFromRef.current;
+      schedule(piece.samples, base + piece.from / PLAYBACK_SAMPLE_RATE, base + piece.to / PLAYBACK_SAMPLE_RATE);
+    },
+    [schedule],
+  );
+
   /** Queues a piece of the current turn's speech, noting where in the turn it falls and how loud it is. */
   const playSpeech = useCallback(
     (pcm: Float32Array) => {
@@ -394,13 +423,24 @@ export function useCeeqVoice({ getToken, onToolCall, onTurnEnd, onStudentInput, 
           rest.count = 0;
         }
       }
-      schedule(pcm, from, turnSecondsRef.current);
+      turnInputRef.current.push(pcm);
+      const stretch = stretchRef.current;
+      if (stretch) queueStretched(stretch.push(pcm));
+      else schedule(pcm, from, turnSecondsRef.current);
     },
-    [schedule],
+    [schedule, queueStretched],
   );
 
+  /** All of the turn's speech has come in: what the stretcher was holding back is queued too. */
+  const finishTurnInput = useCallback(() => {
+    if (turnInDoneRef.current) return;
+    turnInDoneRef.current = true;
+    const stretch = stretchRef.current;
+    if (stretch) queueStretched(stretch.flush());
+  }, [queueStretched]);
+
   /** Takes back the current turn's queued speech from `seconds` into the turn onwards. */
-  const cutSpeech = useCallback((seconds: number) => {
+  const takeBack = useCallback((seconds: number) => {
     const ctx = playCtxRef.current;
     if (!ctx) return;
     let cutAt: number | null = null;
@@ -424,6 +464,54 @@ export function useCeeqVoice({ getToken, onToolCall, onTurnEnd, onStudentInput, 
     if (cutAt !== null) nextStartRef.current = Math.max(ctx.currentTime, cutAt);
   }, [clock]);
 
+  /** Nothing of the current turn from `seconds` into it onwards is to be heard. */
+  const cutSpeech = useCallback(
+    (seconds: number) => {
+      finishTurnInput();
+      turnCutAtRef.current = Math.min(turnCutAtRef.current, seconds);
+      takeBack(seconds);
+    },
+    [finishTurnInput, takeBack],
+  );
+
+  // A new speed: what of the current turn the student has yet to hear is taken back and queued again at it.
+  useEffect(() => {
+    if (speedRef.current === speed) return;
+    speedRef.current = speed;
+    const ctx = playCtxRef.current;
+    const heard = ctx ? clock.secondsAt(ctx.currentTime) : 0;
+    const end = Math.min(turnSecondsRef.current, turnCutAtRef.current);
+    const done = turnInDoneRef.current;
+    stretchRef.current = speed === 1 ? null : new Stretcher(speed);
+    stretchFromRef.current = heard;
+    // Between turns, or with all of this one heard, the next speech simply comes at the new speed.
+    if (!ctx || end - heard < 0.01) {
+      stretchFromRef.current = turnSecondsRef.current;
+      if (done) stretchRef.current = null;
+      return;
+    }
+    takeBack(heard);
+    // The turn's speech from what has been heard, as it came.
+    const from = Math.round(heard * PLAYBACK_SAMPLE_RATE);
+    const to = Math.round(end * PLAYBACK_SAMPLE_RATE);
+    const rest = new Float32Array(Math.max(0, to - from));
+    let at = 0;
+    for (const chunk of turnInputRef.current) {
+      const lo = Math.max(from, at);
+      const hi = Math.min(to, at + chunk.length);
+      if (hi > lo) rest.set(chunk.subarray(lo - at, hi - at), lo - from);
+      at += chunk.length;
+    }
+    const stretch = stretchRef.current;
+    if (!stretch) schedule(rest, heard, end);
+    else {
+      queueStretched(stretch.push(rest));
+      if (done) queueStretched(stretch.flush());
+    }
+    // Speech cut off at the end of the turn is not to be heard, whatever comes in after it.
+    if (done) stretchRef.current = null;
+  }, [speed, clock, takeBack, schedule, queueStretched]);
+
   // ---------- Idle pause ----------
 
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -446,12 +534,13 @@ export function useCeeqVoice({ getToken, onToolCall, onTurnEnd, onStudentInput, 
       if (turnEndedRef.current) return;
       turnEndedRef.current = true;
       midTurnRef.current = false;
+      finishTurnInput();
       setHeard("");
       const afterStudent = afterStudentRef.current;
       afterStudentRef.current = false;
       turnEndRef.current?.({ afterStudent, remainingMs: remainingMs(), silent });
     },
-    [remainingMs, setHeard],
+    [remainingMs, setHeard, finishTurnInput],
   );
 
   /** The rest of the turn is not to be heard: cuts what must not play and ends the turn for the app. */
@@ -585,10 +674,16 @@ export function useCeeqVoice({ getToken, onToolCall, onTurnEnd, onStudentInput, 
           breathRef.current = true;
           owedSinceRef.current = null;
           nudgesRef.current = 0;
+          finishTurnInput();
           piecesRef.current = [];
           levelsRef.current = [];
           levelRestRef.current = { sum: 0, count: 0 };
           turnSecondsRef.current = 0;
+          turnInputRef.current = [];
+          turnInDoneRef.current = false;
+          turnCutAtRef.current = Infinity;
+          stretchRef.current = speedRef.current === 1 ? null : new Stretcher(speedRef.current);
+          stretchFromRef.current = 0;
           clock.begin();
           showCaption(speech.caption);
         }
@@ -618,6 +713,7 @@ export function useCeeqVoice({ getToken, onToolCall, onTurnEnd, onStudentInput, 
       }
 
       if (content.turnComplete) {
+        finishTurnInput();
         const speech = getSpeech();
         const stale = staleCompleteRef.current;
         staleCompleteRef.current = false;
@@ -629,7 +725,7 @@ export function useCeeqVoice({ getToken, onToolCall, onTurnEnd, onStudentInput, 
         speech.endTurn();
       }
     },
-    [clock, completeTurn, endSpeech, expectReply, getSpeech, playSpeech, prepare, setHeard, showCaption, startedAnyway, stopPlayback, touch],
+    [clock, completeTurn, endSpeech, expectReply, finishTurnInput, getSpeech, playSpeech, prepare, setHeard, showCaption, startedAnyway, stopPlayback, touch],
   );
 
   // ---------- Mic (hands-free) ----------

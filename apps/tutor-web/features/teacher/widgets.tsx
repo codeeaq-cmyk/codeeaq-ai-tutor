@@ -5,6 +5,8 @@ import "katex/contrib/mhchem";
 import { Graph, NumberLine } from "@/features/board/Figures";
 import { plain } from "@/features/board/plain";
 import { PICTURE_FONT } from "@/features/board/Scenes";
+import { SimMark } from "@/features/sims/Sim";
+import { ExplorerMark } from "../sims/explorers/Explorer";
 import type { Widget } from "./plan";
 
 // What the teacher's board draws in one go rather than stroke by stroke: a
@@ -65,6 +67,10 @@ export function WidgetView({ widget, w, h }: { widget: Widget; w: number; h: num
         </svg>
       );
     }
+    case "sim":
+      return <SimMark id={widget.id} w={w} />;
+    case "explorer":
+      return <ExplorerMark id={widget.id} w={w} />;
     case "bar": {
       const part = (w - 2) / widget.parts;
       return (

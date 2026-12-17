@@ -19,6 +19,11 @@ import {
   revisionOpening,
   startingMode,
   welcomeBack,
+  untaughtGoals,
+  SAY_THIS_STEP,
+  fittingSims,
+  withoutStraySims,
+  withoutEarlyActivities,
 } from "./lessonFlow";
 
 const plan: ModulePlan = { id: "m", title: "Ohm's law", goals: ["State the law", "Calculate resistance"] };
@@ -72,7 +77,7 @@ describe("openingFor", () => {
     const opening = openingFor(plan, { ...fresh, explained: true, goals: ["understood", "learning"] }, Date.now(), "explain");
     expect(opening).toContain("has asked to hear the explanation again before practising");
     expect(opening).toContain("Start with part 1, explaining");
-    expect(opening).toContain("still checking each goal with one question");
+    expect(opening).toContain("without asking them anything until practice");
   });
 
   it("opens as usual when the part chosen is the one already reached", () => {
@@ -356,5 +361,50 @@ describe("asking the student while explaining", () => {
     expect(endsOnQuestion("Does that make sense? Now, why do you think the bulb glows?")).toBe(true);
     expect(endsOnQuestion("Can you think of a substance that is neutral?")).toBe(true);
     expect(endsOnQuestion("What should we find first?")).toBe(true);
+  });
+});
+
+describe("explaining without questions", () => {
+  it("sends the tutor back to goals not yet begun, naming them", () => {
+    const goals = ["What life processes are", "Why maintenance is needed", "Nutrition"];
+    expect(untaughtGoals(goals, ["learning", "learning", "learning"])).toBeNull();
+    const said = untaughtGoals(goals, ["learning", "todo"]);
+    expect(said).toContain('goal 2 ("Why maintenance is needed") and goal 3 ("Nutrition")');
+    expect(said).toContain("beginning with update_progress for goal 2");
+    expect(said).toContain("Practice has not started.");
+  });
+
+  it("asks for the same step again after an empty turn, not the next one", () => {
+    expect(SAY_THIS_STEP).toContain("the same step and not a new one");
+  });
+});
+
+describe("ready-made explorers", () => {
+  it("shows one only in the lesson it belongs to", () => {
+    const breathing = fittingSims({ title: "Respiration", goals: ["How cells release energy from glucose", "How we breathe"] });
+    expect(breathing.size).toBe(0);
+    const ohm = fittingSims({ title: "Ohm's Law", goals: ["State the law", "Calculate resistance"] });
+    expect([...ohm]).toEqual(["ohm"]);
+    const update = {
+      add: [
+        { kind: "heading" as const, id: "h", text: "Breathing" },
+        { kind: "sim" as const, id: "chest", sim: "force" as const },
+      ],
+    };
+    const kept = withoutStraySims(update, breathing);
+    expect(kept.update.add?.map((b) => b.id)).toEqual(["h"]);
+    expect(kept.refused[0]).toContain('The "force" explorer');
+    expect(withoutStraySims(update, new Set(["force"])).update).toBe(update);
+  });
+});
+
+describe("activities while explaining", () => {
+  it("keeps sorts and orderings for practice", () => {
+    const update = { add: [{ kind: "notes" as const, id: "n", points: ["One"] }, { kind: "order" as const, id: "o", items: ["a", "b", "c"] }] };
+    const kept = withoutEarlyActivities(update);
+    expect(kept.update.add?.map((b) => b.kind)).toEqual(["notes"]);
+    expect(kept.refused).toHaveLength(1);
+    const plain = { add: [{ kind: "notes" as const, id: "n", points: ["One"] }] };
+    expect(withoutEarlyActivities(plain).update).toBe(plain);
   });
 });

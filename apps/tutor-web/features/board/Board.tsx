@@ -1,12 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { BoardBlock, BoardState, CalloutTone } from "@codeeaq/shared-types";
+import { isExplorerKind, type BoardBlock, type BoardState, type CalloutTone } from "@codeeaq/shared-types";
 import { ChartFigure } from "./ChartFigure";
 import { Diagram, Graph, NumberLine } from "./Figures";
 import { MathBlock, MathText } from "./MathText";
 import { CHOICE_MS, drawTimes, ROW_MS, startAt, writeMs } from "./reveal";
 import { Flow, Labelled, Panels } from "./Scenes";
+import { SimFit } from "@/features/sims/Sim";
+import { ExplorerFit } from "@/features/sims/explorers/Explorer";
 
 const CALLOUT: Record<CalloutTone, { label: string; className: string }> = {
   why: { label: "Why this matters", className: "border-accent bg-accent-soft" },
@@ -229,6 +231,15 @@ function Block({ block, at, kept, onAnswer }: { block: BoardBlock; at: number; k
       return <ChartFigure block={block} at={at} />;
     case "choice":
       return <Choice block={block} at={at} onAnswer={onAnswer} />;
+    case "sim":
+      return <SimFit block={block} />;
+    case "formula_explorer":
+    case "graph_explorer":
+    case "process":
+    case "sentence":
+    case "sort":
+    case "order":
+      return <ExplorerFit block={block} />;
   }
 }
 
@@ -294,8 +305,8 @@ export function Board({
   const times = drawTimes(board);
   const place = (block: BoardBlock) => (
     <div
-      // A block that is replaced gets a new key, and so is drawn afresh.
-      key={`${block.id}:${board.born?.[block.id] ?? 0}`}
+      // A block that is replaced gets a new key, and so is drawn afresh; an explorer moves to its new values instead.
+      key={block.kind === "sim" || isExplorerKind(block.kind) ? block.id : `${block.id}:${board.born?.[block.id] ?? 0}`}
       id={`block-${block.id}`}
       className={`@container scroll-m-24 rounded-2xl transition duration-300 ${
         board.highlight === block.id ? "bg-[rgb(186_226_255/0.3)] shadow-[0_0_0_3px_rgb(96_178_250/0.55)]" : ""
